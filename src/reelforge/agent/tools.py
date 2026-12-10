@@ -457,6 +457,90 @@ def save_content_plan(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
     return ToolOutput.text({"saved": saved, "info": "Pomysły zapisane w planie treści (Treści -> Pomysły)."})
 
 
+# --------------------------------------------------------------------------- studio: lektor, napisy, cisza, rytm
+
+
+def generate_voiceover(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import voice
+
+    with session_scope() as s:
+        try:
+            a = voice.synthesize(s, inp["text"], inp.get("voice"), int(inp.get("rate", 0) or 0),
+                                 progress=lambda m: ctx.emit("progress", {"message": m}))
+        except (voice.VoiceError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+        return ToolOutput.text({
+            "asset_id": a.id, "duration_s": round(a.duration or 0, 2),
+            "info": "Dodano do biblioteki. Użyj jako storyboard.voiceover {asset_id}; dopasuj sumę scen do długości nagrania (+0,5 s), potem auto_subtitles.",
+        })
+
+
+def auto_subtitles(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import speech
+
+    cid = inp["content_id"]
+    with session_scope() as s:
+        item = s.get(ContentItem, cid)
+        if item is None or content_svc.spec_type(item.kind, item.spec) != "video":
+            raise ToolError("auto_subtitles działa tylko dla treści wideo")
+        sb = Storyboard.model_validate(item.spec)
+        try:
+            cues = speech.auto_subtitles(s, sb, lambda m: ctx.emit("progress", {"content_id": cid, "message": m}))
+        except speech.SpeechError as exc:
+            raise ToolError(str(exc)) from exc
+        spec = dict(item.spec)
+        spec["subtitles"] = [c.model_dump() for c in cues]
+        if inp.get("style"):
+            spec["subtitle_style"] = inp["style"]
+        elif spec.get("subtitle_style", "classic") == "classic":
+            spec["subtitle_style"] = "karaoke"
+        if inp.get("position"):
+            spec["subtitle_position"] = inp["position"]
+        try:
+            content_svc.update_spec(s, item, spec)
+        except content_svc.ContentError as exc:
+            raise ToolError(str(exc)) from exc
+    out = _render_and_report(ctx, cid)
+    out.content.append({"type": "text", "text": f"Dodano {len(cues)} napisów: " + " | ".join(c.text for c in cues[:12])})
+    return out
+
+
+def remove_silence(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import editing
+    from ..services.assets import AssetError
+
+    with session_scope() as s:
+        a = s.get(Asset, inp["asset_id"])
+        if a is None:
+            raise ToolError("Brak zasobu")
+        try:
+            new, removed = editing.remove_silence(s, a, float(inp.get("threshold_db", -35)), float(inp.get("min_silence", 0.45)),
+                                                  progress=lambda m: ctx.emit("progress", {"message": m}))
+        except (AssetError, ffmpeg.RenderError) as exc:
+            raise ToolError(str(exc)) from exc
+        return ToolOutput.text({"asset_id": new.id, "duration_s": round(new.duration or 0, 2), "removed_s": removed})
+
+
+def analyze_music(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..render.beats import analyze
+
+    with session_scope() as s:
+        a = s.get(Asset, inp["asset_id"])
+        if a is None or a.kind not in ("audio", "video"):
+            raise ToolError("Podaj ID pliku audio")
+        path, dur = abs_media(a.path), a.duration
+    try:
+        info = analyze(path, start=float(inp.get("start", 0) or 0), duration=60)
+    except ffmpeg.RenderError as exc:
+        raise ToolError(str(exc)) from exc
+    beat = 60 / info.bpm if info.bpm else 0.5
+    return ToolOutput.text({
+        "bpm": info.bpm, "beat_s": round(beat, 3), "rhythm_strength": info.strength, "duration_s": dur,
+        "first_beats": info.beats[:16],
+        "tip": f"Sceny po {round(beat * 4, 2)} s (4 beaty) lub {round(beat * 2, 2)} s (2 beaty); włącz beat_sync.",
+    })
+
+
 # --------------------------------------------------------------------------- definicje
 
 
@@ -661,6 +745,50 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "required": ["items"],
             },
         },
+        {
+            "name": "generate_voiceover",
+            "description": "Generuje lektora AI (naturalny głos neuronowy) z tekstu i dodaje nagranie do biblioteki. Zapisuje czasy słów, więc auto_subtitles działa natychmiast. Głosy: pl-PL-ZofiaNeural (kobieta), pl-PL-MarekNeural (mężczyzna), en-US-AvaNeural, en-US-AndrewNeural, de-DE-KatjaNeural, uk-UA-PolinaNeural i inne.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Pełny tekst lektora (naturalny język mówiony, bez emoji)"},
+                    "voice": {"type": "string"},
+                    "rate": {"type": "integer", "minimum": -50, "maximum": 50, "description": "Tempo w % (np. 8 = trochę szybciej, dobre dla rolek)"},
+                },
+                "required": ["text"],
+            },
+        },
+        {
+            "name": "auto_subtitles",
+            "description": "Automatyczne napisy do filmu: rozpoznaje mowę z lektora i oryginalnego dźwięku klipów, zapisuje napisy w scenariuszu (z czasami słów) i renderuje film ponownie.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "content_id": {"type": "string"},
+                    "style": {"type": "string", "enum": ["classic", "karaoke", "bold"]},
+                    "position": {"type": "string", "enum": ["upper", "center", "lower"]},
+                },
+                "required": ["content_id"],
+            },
+        },
+        {
+            "name": "remove_silence",
+            "description": "Wycina pauzy z nagrania wideo/audio (dynamiczny jump cut) i zapisuje nową wersję w bibliotece. Dla nagrań mówionych do kamery.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "asset_id": {"type": "string"},
+                    "threshold_db": {"type": "number", "description": "Próg ciszy, domyślnie -35 dB (głośne tło: -30)"},
+                    "min_silence": {"type": "number", "description": "Minimalna pauza do wycięcia w s (domyślnie 0.45)"},
+                },
+                "required": ["asset_id"],
+            },
+        },
+        {
+            "name": "analyze_music",
+            "description": "Analizuje rytm utworu: tempo (BPM), długość beatu i pierwsze beaty - do planowania długości scen.",
+            "input_schema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "start": {"type": "number"}}, "required": ["asset_id"]},
+        },
     ]
     for t in tools:  # strumieniowanie dużych argumentów (scenariuszy) bez buforowania
         t["eager_input_streaming"] = True
@@ -686,6 +814,10 @@ HANDLERS: dict[str, Callable[[ToolContext, dict[str, Any]], ToolOutput]] = {
     "cancel_publication": cancel_publication,
     "get_performance": get_performance,
     "save_content_plan": save_content_plan,
+    "generate_voiceover": generate_voiceover,
+    "auto_subtitles": auto_subtitles,
+    "remove_silence": remove_silence,
+    "analyze_music": analyze_music,
 }
 
 REQUIRED: dict[str, list[str]] = {t["name"]: t["input_schema"].get("required", []) for t in tool_definitions()}

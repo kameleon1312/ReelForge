@@ -11,7 +11,18 @@ Opisujesz, czego potrzebujesz („zrób 15-sekundowy film sprzedażowy na wiosen
 5. pisze opisy i hashtagi osobno pod każdą platformę (z kontrolą limitów),
 6. planuje publikację w kalendarzu - a Ty jednym kliknięciem akceptujesz.
 
-Wszystko działa na Twoim serwerze/komputerze: pliki, tokeny kont i render nigdy nie trafiają do zewnętrznego „studia”.
+Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render nigdy nie trafiają do zewnętrznego „studia”.
+
+## Nowe w 2.0
+
+- **Aplikacja na Windows z instalatorem** - skrót na pulpicie, własne okno, bez wiersza poleceń.
+- **Edytor wideo z osią czasu** - sceny przeciągasz, przycinasz, dzielisz (✂), podgląd klatki na żywo, cofanie zmian, skróty klawiszowe.
+- **Automatyczne napisy z mowy** (Whisper, offline) w stylach **karaoke** (podświetlane słowo) i **bold** (duże słowa).
+- **Lektor AI** - naturalne głosy neuronowe (polskie: Zofia, Marek i 10 innych), z czasami słów pod napisy.
+- **Wycinanie pauz** z nagrań mówionych (jump cut) jednym kliknięciem.
+- **Rolka z nagrania** - wgrywasz klip „do kamery”, dostajesz gotową rolkę: bez pauz, z haczykiem, napisami, filtrem i muzyką.
+- **Cięcia na beat** muzyki (automatyczne wykrywanie tempa), **filtry kolorystyczne** (10 looków), **rozmyte tło** dla poziomych nagrań, **prędkość klipu** (0,25-4×), oryginalny dźwięk klipów z automatycznym ściszaniem muzyki, **pasek postępu**.
+- **Ustawienia w aplikacji** - klucze API i połączenia wpisujesz w panelu, bez edycji plików.
 
 ---
 
@@ -19,8 +30,9 @@ Wszystko działa na Twoim serwerze/komputerze: pliki, tokeny kont i render nigdy
 
 | Obszar | Funkcje |
 |---|---|
+| **Edytor wideo** | Oś czasu ze ścieżkami (wideo, teksty, napisy, lektor, muzyka), przeciąganie i przycinanie scen, dzielenie w miejscu głowicy, podgląd na żywo, inspektor sceny/tekstów/projektu, cofnij/ponów, skróty (spacja, S, Ctrl+Z/S/D, Delete) |
 | **Studio AI** | Czat z agentem, strumieniowane odpowiedzi, podgląd na żywo każdego kroku (montaż, grafiki, opisy), karty gotowych treści w rozmowie, historia rozmów |
-| **Wideo** | Rolki i filmy sprzedażowe 9:16 / 1:1 / 4:5 / 16:9, Ken Burns na zdjęciach, kadrowanie klipów, przejścia (xfade), animacje tekstu (fade, slide, pop, maszyna do pisania), napisy, muzyka z automatycznym wyciszaniem pod lektora, znak wodny z logo, okładka, strefy bezpieczne pod interfejs aplikacji |
+| **Wideo** | Rolki i filmy sprzedażowe 9:16 / 1:1 / 4:5, filtry kolorystyczne, rozmyte tło, prędkość klipów, cięcia na beat, napisy karaoke/bold, lektor AI, wycinanie pauz, Ken Burns na zdjęciach, kadrowanie klipów, przejścia (xfade), animacje tekstu (fade, slide, pop, maszyna do pisania), napisy, muzyka z automatycznym wyciszaniem pod lektora, znak wodny z logo, okładka, strefy bezpieczne pod interfejs aplikacji |
 | **Grafiki** | Posty, karuzele (do 20 slajdów), story; układy: okładka, tekst, lista, cytat, oferta z ceną (przekreślona stara cena), CTA, zdjęcie; licznik slajdów i strzałka „przesuń” |
 | **Szybki start** | Szablony bez AI: film sprzedażowy, rolka ze zdjęć, karuzela z poradami - formularz → gotowa treść |
 | **Publikacja** | Instagram (Reels, posty, karuzele, Stories), Facebook (Reels, zdjęcia, posty wielozdjęciowe, Stories), TikTok (wideo bezpośrednio lub jako szkic do skrzynki, karuzele zdjęć) |
@@ -32,7 +44,27 @@ Wszystko działa na Twoim serwerze/komputerze: pliki, tokeny kont i render nigdy
 
 ---
 
-## Szybki start
+## Instalacja na Windows (zalecana)
+
+1. Pobierz **`ReelForge-Setup-2.0.0.exe`** (lub zbuduj go sam - niżej).
+2. Uruchom - instalator nie wymaga uprawnień administratora. Zostawia skrót na pulpicie i w menu Start.
+3. Otwórz ReelForge → **Ustawienia** → wklej klucz API Claude. Gotowe.
+
+Projekty, materiały i ustawienia trafiają do `%LOCALAPPDATA%\ReelForge` (zostają po aktualizacji). Odinstalowanie: *Ustawienia systemu → Aplikacje* albo „Odinstaluj ReelForge” w folderze programu.
+
+### Budowanie instalatora
+
+```powershell
+python -m venv .venv; .venv\Scripts\activate
+pip install -e ".[desktop,speech,build]"
+python packaging/build.py
+```
+
+Wynik: `dist\ReelForge-Setup-2.0.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
+
+Aplikację desktopową możesz też uruchomić bez instalatora: `reelforge-desktop`.
+
+## Instalacja na serwerze / z kodu
 
 ### 1. Wymagania
 
@@ -120,9 +152,10 @@ reelforge tick                                # jednorazowy przebieg harmonogram
 ```
 src/reelforge/
 ├── agent/        pętla agenta (Claude API, strumieniowanie, narzędzia, prompt systemowy)
-├── render/       silnik montażu: scenariusz → ffmpeg, typografia, grafiki, podglądy
+├── render/       silnik montażu: scenariusz → ffmpeg, typografia, grafiki, napisy, filtry, rytm, podgląd
 ├── platforms/    klienci API: Instagram, Facebook (Graph API), TikTok (Content Posting API)
-├── services/     biblioteka, treści, szablony, publikacje, harmonogram, konta
+├── services/     biblioteka, treści, szablony, publikacje, harmonogram, konta, mowa, lektor, montaż
+├── desktop.py    aplikacja okienkowa (serwer w tle + okno WebView2)
 ├── web/          panel FastAPI + szablony + statyczne pliki
 ├── brand.py      profil marki
 ├── db.py         modele SQLite (SQLAlchemy)
@@ -136,7 +169,7 @@ src/reelforge/
 ## Testy
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev,speech]"
 pytest
 ```
 

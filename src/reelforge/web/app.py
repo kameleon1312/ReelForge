@@ -7,7 +7,9 @@ import calendar as cal
 import hmac
 import json
 import logging
+import os
 import secrets
+import time
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
@@ -27,7 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .. import __version__
 from ..agent.runner import runs
 from ..brand import BrandKit, load_brand, save_brand
-from ..config import get_settings
+from ..config import EDITABLE_KEYS, live_settings, save_user_config, user_env_path
 from ..db import (
     Account,
     Asset,
@@ -76,11 +78,12 @@ STATUS_LABELS = {
     "cancelled": "Anulowane",
 }
 PLATFORM_LABELS = {"instagram": "Instagram", "facebook": "Facebook", "tiktok": "TikTok"}
-PUBLIC_PATHS = ("/login", "/static/", "/public/", "/health")
+PUBLIC_PATHS = ("/login", "/static/", "/public/", "/health", "/oauth/")
+SECRET_KEYS = {"ANTHROPIC_API_KEY", "META_APP_SECRET", "TIKTOK_CLIENT_SECRET", "REELFORGE_ADMIN_PASSWORD"}
 
 
 def create_app(start_scheduler: bool = True) -> FastAPI:
-    settings = get_settings()
+    settings: Any = live_settings  # zawsze aktualne (zmiany z panelu bez restartu)
     scheduler = Scheduler()
 
     @asynccontextmanager
@@ -574,7 +577,9 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             images = s.scalars(select(Asset).where(Asset.kind.in_(["image", "video"])).order_by(Asset.created_at.desc())).all()
             audio = s.scalars(select(Asset).where(Asset.kind == "audio").order_by(Asset.created_at.desc())).all()
             brand = load_brand(s)
-            return render(request, "create.html", images=images, audio=audio, brand=brand)
+            from ..render.looks import LOOK_LABELS
+
+            return render(request, "create.html", images=images, audio=audio, brand=brand, looks=list(LOOK_LABELS.items()))
 
     def _quick(request: Request, kind: str, title: str, spec: dict[str, Any], captions: dict[str, str] | None = None) -> Response:
         with session_scope() as s:
@@ -652,7 +657,10 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
                 stmt = stmt.where(Asset.kind == kind)
             items = s.scalars(stmt).all()
             brand = load_brand(s)
-            return render(request, "library.html", items=items, kind=kind, brand=brand)
+            from ..services import voice
+
+            return render(request, "library.html", items=items, kind=kind, brand=brand, voices=voice.VOICES,
+                          default_voice=settings.tts_voice)
 
     @app.post("/library/upload")
     async def library_upload(request: Request, files: list[UploadFile] = File(...), description: str = Form("")) -> Response:
@@ -823,8 +831,38 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
         base = settings.base_url or str(request.base_url).rstrip("/")
         return f"{base}/oauth/{provider}/callback"
 
+    # Stan OAuth trzymamy po stronie serwera: powrót z Meta/TikTok może trafić na publiczny adres
+    # (tunel), a panel działa lokalnie - ciasteczko sesji byłoby wtedy inne.
+    oauth_states: dict[str, tuple[str, str, float]] = {}
+    oauth_results: dict[str, tuple[str, str]] = {}
+
+    def _new_state(request: Request, provider: str) -> str:
+        now = time.time()
+        for k in [k for k, v in oauth_states.items() if v[2] < now]:
+            oauth_states.pop(k, None)
+        state = secrets.token_urlsafe(24)
+        oauth_states[state] = (provider, str(request.base_url).rstrip("/"), now + 900)
+        return state
+
+    def _take_state(provider: str, state: str) -> str | None:
+        item = oauth_states.pop(state, None) if state else None
+        if item is None or item[0] != provider or item[2] < time.time():
+            return None
+        return item[1]
+
+    def _oauth_done(request: Request, origin: str | None, message: str, kind: str = "ok") -> Response:
+        flash(request, message, kind)
+        if not origin:
+            return RedirectResponse("/accounts", status_code=303)
+        token = secrets.token_urlsafe(12)
+        oauth_results[token] = (message, kind)
+        return RedirectResponse(f"{origin}/accounts?m={token}", status_code=303)
+
     @app.get("/accounts", response_class=HTMLResponse)
-    def accounts_page(request: Request) -> HTMLResponse:
+    def accounts_page(request: Request, m: str = "") -> HTMLResponse:
+        if m and m in oauth_results:
+            msg, kind = oauth_results.pop(m)
+            flash(request, msg, kind)
         with session_scope() as s:
             accs = s.scalars(select(Account).order_by(Account.platform, Account.name)).all()
             health = {a.id: accounts_svc.account_health(a) for a in accs}
@@ -841,19 +879,16 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
         if not settings.meta_app_id:
             flash(request, "Uzupełnij META_APP_ID i META_APP_SECRET w .env", "error")
             return RedirectResponse("/accounts", status_code=303)
-        state = secrets.token_urlsafe(24)
-        request.session["oauth_meta"] = state
+        state = _new_state(request, "meta")
         return RedirectResponse(meta.authorize_url(settings.meta_app_id, _redirect_uri(request, "meta"), state, settings.meta_graph_version), status_code=303)
 
     @app.get("/oauth/meta/callback")
     async def meta_callback(request: Request, code: str = "", state: str = "", error_description: str = "", error: str = "") -> Response:
+        origin = _take_state("meta", state)
         if error or not code:
-            flash(request, f"Logowanie Meta przerwane: {error_description or error or 'brak kodu'}", "error")
-            return RedirectResponse("/accounts", status_code=303)
-        expected = request.session.pop("oauth_meta", None)
-        if not expected or not hmac.compare_digest(expected, state):
-            flash(request, "Nieprawidłowy stan OAuth - spróbuj ponownie", "error")
-            return RedirectResponse("/accounts", status_code=303)
+            return _oauth_done(request, origin, f"Logowanie Meta przerwane: {error_description or error or 'brak kodu'}", "error")
+        if origin is None:
+            return _oauth_done(request, None, "Nieprawidłowy lub wygasły stan OAuth - spróbuj ponownie", "error")
         redirect = _redirect_uri(request, "meta")
 
         def work() -> list[str]:
@@ -862,18 +897,16 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
 
         try:
             names = await asyncio.to_thread(work)
-            flash(request, "Połączono: " + ", ".join(names))
         except PlatformError as exc:
-            flash(request, str(exc), "error")
-        return RedirectResponse("/accounts", status_code=303)
+            return _oauth_done(request, origin, str(exc), "error")
+        return _oauth_done(request, origin, "Połączono: " + ", ".join(names))
 
     @app.get("/connect/tiktok")
     def connect_tiktok(request: Request) -> Response:
         if not settings.tiktok_client_key:
             flash(request, "Uzupełnij TIKTOK_CLIENT_KEY i TIKTOK_CLIENT_SECRET w .env", "error")
             return RedirectResponse("/accounts", status_code=303)
-        state = secrets.token_urlsafe(24)
-        request.session["oauth_tiktok"] = state
+        state = _new_state(request, "tiktok")
         oauth = TikTokOAuth(settings.tiktok_client_key, settings.tiktok_client_secret)
         url = oauth.authorize_url(_redirect_uri(request, "tiktok"), state)
         oauth.close()
@@ -881,13 +914,11 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
 
     @app.get("/oauth/tiktok/callback")
     async def tiktok_callback(request: Request, code: str = "", state: str = "", error: str = "", error_description: str = "") -> Response:
+        origin = _take_state("tiktok", state)
         if error or not code:
-            flash(request, f"Logowanie TikTok przerwane: {error_description or error or 'brak kodu'}", "error")
-            return RedirectResponse("/accounts", status_code=303)
-        expected = request.session.pop("oauth_tiktok", None)
-        if not expected or not hmac.compare_digest(expected, state):
-            flash(request, "Nieprawidłowy stan OAuth - spróbuj ponownie", "error")
-            return RedirectResponse("/accounts", status_code=303)
+            return _oauth_done(request, origin, f"Logowanie TikTok przerwane: {error_description or error or 'brak kodu'}", "error")
+        if origin is None:
+            return _oauth_done(request, None, "Nieprawidłowy lub wygasły stan OAuth - spróbuj ponownie", "error")
         redirect = _redirect_uri(request, "tiktok")
 
         def work() -> str:
@@ -896,10 +927,9 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
 
         try:
             name = await asyncio.to_thread(work)
-            flash(request, f"Połączono TikTok: {name}")
         except PlatformError as exc:
-            flash(request, str(exc), "error")
-        return RedirectResponse("/accounts", status_code=303)
+            return _oauth_done(request, origin, str(exc), "error")
+        return _oauth_done(request, origin, f"Połączono TikTok: {name}")
 
     @app.post("/accounts/{aid}/test")
     async def account_test(request: Request, aid: str) -> Response:
@@ -1055,6 +1085,51 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             ("Własny klucz szyfrowania (REELFORGE_SECRET_KEY)", settings.secret_key != "dev-change-me", "Szyfruje tokeny kont - ustaw losową wartość."),
             ("Harmonogram publikacji", scheduler.running, scheduler.last_error or "Działa w tle."),
         ]
-        return render(request, "settings.html", checks=checks, autopilot=autopilot, settings=settings)
+        from ..services import speech, voice
 
+        checks.insert(2, ("Automatyczne napisy (Whisper)", speech.available(), f"Model '{settings.whisper_model}' - pobierany przy pierwszym użyciu."))
+        checks.insert(3, ("Lektor AI", voice.available(), "Neuronowe głosy, wymagają internetu."))
+        values = {k: os.environ.get(k, "") for k in EDITABLE_KEYS}
+        for k, attr in (("ANTHROPIC_API_KEY", "anthropic_api_key"), ("META_APP_ID", "meta_app_id"), ("META_APP_SECRET", "meta_app_secret"),
+                        ("TIKTOK_CLIENT_KEY", "tiktok_client_key"), ("TIKTOK_CLIENT_SECRET", "tiktok_client_secret"),
+                        ("REELFORGE_PUBLIC_BASE_URL", "public_base_url"), ("REELFORGE_AI_MODEL", "ai_model"), ("REELFORGE_AI_EFFORT", "ai_effort"),
+                        ("TIKTOK_POST_MODE", "tiktok_post_mode"), ("REELFORGE_WHISPER_MODEL", "whisper_model"), ("REELFORGE_TTS_VOICE", "tts_voice"),
+                        ("REELFORGE_TIMEZONE", "timezone"), ("REELFORGE_ADMIN_PASSWORD", "admin_password")):
+            values[k] = values[k] or str(getattr(settings, attr) or "")
+        return render(request, "settings.html", checks=checks, autopilot=autopilot, settings=settings, values=values,
+                      env_path=str(user_env_path().resolve()), voices=voice.VOICES, ff_version=ffmpeg.version())
+
+    @app.post("/settings/config")
+    async def settings_config(request: Request) -> Response:
+        form = await request.form()
+        updates = {}
+        for k in EDITABLE_KEYS:
+            if k in form:
+                v = str(form.get(k, "")).strip()
+                # puste pole sekretu = bez zmian (wartości nie odsyłamy do przeglądarki)
+                if k in SECRET_KEYS and not v:
+                    continue
+                updates[k] = v
+        if form.get("clear_admin_password") == "1":
+            updates["REELFORGE_ADMIN_PASSWORD"] = ""
+        if "REELFORGE_AI_EFFORT" in updates and updates["REELFORGE_AI_EFFORT"] not in ("low", "medium", "high", "xhigh", "max"):
+            updates.pop("REELFORGE_AI_EFFORT")
+        if "TIKTOK_POST_MODE" in updates and updates["TIKTOK_POST_MODE"] not in ("inbox", "direct"):
+            updates.pop("TIKTOK_POST_MODE")
+        if updates.get("REELFORGE_PUBLIC_BASE_URL") and not updates["REELFORGE_PUBLIC_BASE_URL"].startswith("https://"):
+            flash(request, "Publiczny adres musi zaczynać się od https://", "error")
+            return RedirectResponse("/settings#config", status_code=303)
+        try:
+            save_user_config(updates)
+        except OSError as exc:
+            flash(request, f"Nie udało się zapisać ustawień: {exc}", "error")
+            return RedirectResponse("/settings#config", status_code=303)
+        if updates.get("REELFORGE_ADMIN_PASSWORD"):
+            request.session["auth"] = True  # nie wylogowujemy osoby, która ustawia hasło
+        flash(request, "Zapisano ustawienia")
+        return RedirectResponse("/settings#config", status_code=303)
+
+    from .studio_routes import register as register_studio
+
+    register_studio(app, render, flash)
     return app

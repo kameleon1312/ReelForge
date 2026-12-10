@@ -20,3 +20,9 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# budowanie instalatora
+build/
+dist/
+packaging/vendor/
+*.spec

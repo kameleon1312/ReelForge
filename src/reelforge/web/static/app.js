@@ -324,6 +324,38 @@
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
     drop.addEventListener("drop", (e) => upload(e.dataTransfer.files));
     form.addEventListener("submit", (e) => e.preventDefault());
+
+    // zadania AI w tle (lektor, wycinanie pauz)
+    const job = async (url, body, onMsg) => {
+      const post = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      let j = await post.json();
+      if (!post.ok) throw new Error(j.error || "Błąd");
+      while (j.status === "running") {
+        onMsg(j.message);
+        await new Promise((r) => setTimeout(r, 800));
+        j = await (await fetch("/api/jobs/" + j.id)).json();
+      }
+      if (j.status === "error") throw new Error(j.error);
+      return j.result;
+    };
+    const ttsGo = $("#tts-go");
+    if (ttsGo) ttsGo.addEventListener("click", async () => {
+      const st = $("#tts-status"), text = $("#tts-text").value.trim();
+      if (!text) { st.textContent = "Wpisz tekst"; return; }
+      ttsGo.disabled = true;
+      try {
+        const r = await job("/api/tts", { text, voice: $("#tts-voice").value, rate: +$("#tts-rate").value }, (m) => (st.innerHTML = `<span class="spin"></span> ${m}`));
+        st.textContent = r.message; setTimeout(() => location.reload(), 700);
+      } catch (e) { st.textContent = e.message; }
+      ttsGo.disabled = false;
+    });
+    document.querySelectorAll("[data-silence]").forEach((b) => b.addEventListener("click", async () => {
+      const label = b.textContent; b.disabled = true;
+      try {
+        const r = await job(`/api/assets/${b.dataset.silence}/remove-silence`, {}, (m) => (b.textContent = m));
+        b.textContent = "✓ " + r.message; setTimeout(() => location.reload(), 1200);
+      } catch (e) { b.textContent = label; b.disabled = false; alert(e.message); }
+    }));
   }
 
   /* ---------- marka */

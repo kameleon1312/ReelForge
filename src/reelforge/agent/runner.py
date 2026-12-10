@@ -69,6 +69,10 @@ def _summarize_tool(name: str, inp: dict[str, Any]) -> str:
         "cancel_publication": "Anuluję publikację",
         "get_performance": "Analizuję wyniki",
         "save_content_plan": "Zapisuję plan treści",
+        "generate_voiceover": "Nagrywam lektora AI",
+        "auto_subtitles": "Dodaję napisy",
+        "remove_silence": "Wycinam pauzy",
+        "analyze_music": "Analizuję rytm muzyki",
     }
     label = labels.get(name, name)
     title = inp.get("title") if isinstance(inp, dict) else None

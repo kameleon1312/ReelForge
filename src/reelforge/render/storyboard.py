@@ -16,6 +16,10 @@ FORMATS: dict[str, tuple[int, int]] = {
 
 Motion = Literal["zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "none"]
 Animation = Literal["fade", "slide_up", "pop", "typewriter", "none"]
+Fit = Literal["cover", "contain_blur", "contain"]
+# gotowe "looki" kolorystyczne (jak filtry w aplikacjach mobilnych)
+Look = Literal["none", "vivid", "warm", "cool", "cinematic", "bw", "vintage", "matte", "bright", "moody"]
+SubtitleStyle = Literal["classic", "karaoke", "bold"]
 Transition = Literal[
     "fade", "fadeblack", "slideleft", "slideright", "slideup", "wipeleft", "circleopen", "smoothleft", "zoomin", "none"
 ]
@@ -28,6 +32,10 @@ class Background(BaseModel):
     motion: Motion = "zoom_in"
     color: str | None = None
     color2: str | None = None
+    fit: Fit = Field(default="cover", description="cover = wypełnij kadr; contain_blur = całe ujęcie na rozmytym tle (poziome wideo w pionie)")
+    speed: float = Field(default=1.0, ge=0.25, le=4.0, description="Prędkość klipu wideo (0.5 = zwolnienie, 2 = przyspieszenie)")
+    audio_volume: float = Field(default=0.0, ge=0, le=2, description="Głośność oryginalnego dźwięku klipu (0 = wyciszony)")
+    look: Look | None = Field(default=None, description="Filtr kolorystyczny sceny (domyślnie wg projektu)")
 
     @model_validator(mode="after")
     def _check(self) -> "Background":
@@ -82,10 +90,17 @@ class AudioTrack(BaseModel):
     start: float = Field(default=0.0, ge=0, description="Od której sekundy pliku zacząć")
 
 
+class Word(BaseModel):
+    text: str = Field(min_length=1, max_length=60)
+    start: float = Field(ge=0)
+    end: float
+
+
 class SubtitleCue(BaseModel):
     text: str = Field(min_length=1, max_length=120)
     start: float = Field(ge=0)
     end: float
+    words: list[Word] = Field(default_factory=list, description="Czasy słów (napisy karaoke)")
 
     @model_validator(mode="after")
     def _t(self) -> "SubtitleCue":
@@ -103,6 +118,11 @@ class Storyboard(BaseModel):
     music: AudioTrack | None = None
     voiceover: AudioTrack | None = None
     subtitles: list[SubtitleCue] = Field(default_factory=list)
+    subtitle_style: SubtitleStyle = Field(default="classic", description="classic | karaoke (podświetlane słowo) | bold (duże pojedyncze słowa)")
+    subtitle_position: Literal["upper", "center", "lower"] = "lower"
+    look: Look = Field(default="none", description="Filtr kolorystyczny całego filmu")
+    progress_bar: bool = Field(default=False, description="Pasek postępu u góry (zatrzymuje widza)")
+    beat_sync: bool = Field(default=False, description="Cięcia scen na beat muzyki")
     watermark: bool | None = Field(default=None, description="Logo w rogu (domyślnie wg brand kit)")
     cover_time: float | None = Field(default=None, description="Sekunda klatki na okładkę")
 
@@ -141,6 +161,9 @@ class Storyboard(BaseModel):
             starts.append(t)
             t += s.duration - td
         return starts
+
+    def scene_look(self, scene: "Scene") -> str:
+        return scene.background.look or self.look
 
     def asset_ids(self) -> set[str]:
         ids = {s.background.asset_id for s in self.scenes if s.background.asset_id}

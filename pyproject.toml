@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reelforge"
-version = "1.0.0"
+version = "2.0.0"
 description = "Agent AI do produkcji i publikacji rolek, postów i filmów sprzedażowych na Instagram, TikTok i Facebook."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,13 +24,26 @@ dependencies = [
   "itsdangerous>=2.2",
   "cryptography>=42",
   "typer>=0.12",
+  "numpy>=1.26",
+  "edge-tts>=6.1",
+  "imageio-ffmpeg>=0.5",
+  "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "respx>=0.21", "pytest-asyncio>=0.23"]
+# automatyczne napisy (rozpoznawanie mowy offline)
+speech = ["faster-whisper>=1.0"]
+# aplikacja desktopowa (własne okno)
+desktop = ["pywebview>=5"]
+# budowanie instalatora Windows
+build = ["pyinstaller>=6.6"]
 
 [project.scripts]
 reelforge = "reelforge.cli:app"
+
+[project.gui-scripts]
+reelforge-desktop = "reelforge.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -41,3 +54,4 @@ reelforge = ["web/templates/*.html", "web/static/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+asyncio_default_fixture_loop_scope = "function"

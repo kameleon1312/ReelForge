@@ -2,6 +2,8 @@
 
 Ten dokument prowadzi przez wszystko, co jest potrzebne do **automatycznej publikacji** na Instagramie, Facebooku i TikToku. Tworzenie treści działa bez tego - wystarczy klucz AI.
 
+> **Aplikacja desktopowa:** wszystkie klucze opisane niżej wpisujesz w aplikacji: **Ustawienia → Konfiguracja** (działają od razu). Plik `.env` jest potrzebny tylko przy instalacji na serwerze.
+
 Spis treści:
 
 1. [Klucz AI](#1-klucz-ai)
@@ -147,6 +149,11 @@ W trybie `direct` panel pobiera z TikToka aktualne opcje twórcy (dozwolone pozi
 Tokeny TikTok (24 h) ReelForge odświeża automatycznie; token odświeżający jest ważny rok - potem wystarczy ponownie kliknąć **Połącz TikTok**.
 
 ---
+
+## 4a. Studio: napisy i lektor
+
+- **Automatyczne napisy** działają offline (model Whisper). Model pobiera się raz, przy pierwszym użyciu: `small` ≈ 480 MB (domyślny, dobra polszczyzna), `base` ≈ 150 MB (szybszy), `medium`/`large-v3` - najdokładniejsze, ale wolne na zwykłym procesorze. Zmiana: Ustawienia → Rozpoznawanie mowy (`REELFORGE_WHISPER_MODEL`).
+- **Lektor AI** korzysta z neuronowych głosów online (wymaga internetu). Domyślny głos: Ustawienia → Domyślny głos lektora (`REELFORGE_TTS_VOICE`).
 
 ## 5. Praca na serwerze
 

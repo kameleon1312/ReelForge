@@ -14,7 +14,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY assets ./assets
-RUN pip install .
+RUN pip install ".[speech]"
 
 VOLUME ["/data"]
 EXPOSE 8000

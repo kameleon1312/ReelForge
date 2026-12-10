@@ -20,13 +20,17 @@
 {% block content %}
 <div class="page-head">
   <div><h1>Szybki start</h1><p>Gotowe szablony - wypełnij formularz, a ReelForge zmontuje treść w kolorach Twojej marki. Bez AI.</p></div>
-  <a class="btn primary" href="/studio">{{ icon('spark') }} Wolę opisać to agentowi</a>
+  <div class="row">
+    <form method="post" action="/create/blank" class="inline"><button class="btn">{{ icon('film') }} Pusty projekt w edytorze</button></form>
+    <a class="btn primary" href="/studio">{{ icon('spark') }} Wolę opisać to agentowi</a>
+  </div>
 </div>
 
 <div class="tabs" data-tabs>
   <button type="button" class="active" data-tab="sales">🎬 Film sprzedażowy</button>
   <button type="button" data-tab="reel">📸 Rolka ze zdjęć</button>
   <button type="button" data-tab="carousel">📚 Karuzela z poradami</button>
+  <button type="button" data-tab="talking">🎙️ Rolka z nagrania</button>
 </div>
 
 <div class="tab-panel active" id="sales">
@@ -91,4 +95,49 @@
     <button class="btn primary lg">{{ icon('image') }} Utwórz karuzelę</button>
   </form>
 </div>
+<div class="tab-panel" id="talking">
+  <form class="card" id="talking-form">
+    <p class="muted" style="margin-top:0">Nagraj się telefonem i wgraj klip - ReelForge wytnie pauzy, doda haczyk, napisy karaoke z Twojej mowy, filtr i muzykę. Jak w aplikacjach do montażu, tylko jednym kliknięciem.</p>
+    <div class="grid g2">
+      <div>
+        <div class="field"><label>Nagranie *</label>
+          {% set vids = images|selectattr('kind', 'equalto', 'video')|list %}
+          {% if vids %}{{ picker('video', vids, multiple=False) }}{% else %}<p class="muted">Brak klipów wideo - <a class="link" href="/library">wgraj nagranie</a>.</p>{% endif %}</div>
+        <div class="field"><label>Haczyk na start <span class="hint">- opcjonalnie</span></label><input type="text" name="hook" maxlength="90" placeholder="np. 3 błędy, które kosztują Cię klientów"></div>
+      </div>
+      <div>
+        <div class="grid g2">
+          <div class="field"><label>Napisy</label><select name="sub_style"><option value="karaoke">Karaoke</option><option value="bold">Bold - duże słowa</option><option value="classic">Klasyczne</option><option value="none">Bez napisów</option></select></div>
+          <div class="field"><label>Filtr</label><select name="look">{% for v, l in looks %}<option value="{{ v }}" {{ 'selected' if v == 'vivid' }}>{{ l }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="field"><label>Muzyka w tle <span class="hint">- automatycznie ściszana pod mową</span></label>{{ music(audio) }}</div>
+        <label class="check"><input type="checkbox" name="cut" value="1" checked> Wytnij pauzy (dynamiczny montaż)</label>
+        <label class="check"><input type="checkbox" name="progress_bar" value="1"> Pasek postępu</label>
+      </div>
+    </div>
+    <button class="btn primary lg" id="talking-go">{{ icon('bolt') }} Zrób rolkę</button>
+    <span class="muted" id="talking-status" style="margin-left:10px"></span>
+  </form>
+</div>
+<script>
+document.getElementById('talking-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, st = document.getElementById('talking-status'), btn = document.getElementById('talking-go');
+  const data = Object.fromEntries(new FormData(f).entries());
+  if (!data.video) { st.textContent = 'Wybierz nagranie'; return; }
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/create/talking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    let j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Błąd');
+    while (j.status === 'running') {
+      st.innerHTML = '<span class="spin"></span> ' + j.message;
+      await new Promise((res) => setTimeout(res, 1000));
+      j = await (await fetch('/api/jobs/' + j.id)).json();
+    }
+    if (j.status === 'error') throw new Error(j.error);
+    location.href = j.result.url;
+  } catch (err) { st.textContent = err.message; btn.disabled = false; }
+});
+</script>
 {% endblock %}

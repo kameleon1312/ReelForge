@@ -18,6 +18,19 @@
   </div>
 </form>
 
+<details class="card" id="tts-card" style="margin-bottom:18px">
+  <summary><b>{{ icon('spark') }} Lektor AI</b> <span class="muted">- zamień tekst w naturalne nagranie lektora (z czasami słów do napisów karaoke)</span></summary>
+  <div class="grid g2" style="margin-top:12px">
+    <div class="field"><label>Tekst</label><textarea id="tts-text" rows="4" placeholder="Np. Szukasz idealnego prezentu? Mamy coś, co zachwyci każdego…"></textarea></div>
+    <div class="stack">
+      <div class="field"><label>Głos</label><select id="tts-voice">{% for v, l in voices %}<option value="{{ v }}" {{ 'selected' if v == default_voice }}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Tempo</label><select id="tts-rate"><option value="-10">Wolniej</option><option value="0">Normalnie</option><option value="8" selected>Dynamicznie (rolki)</option><option value="18">Szybko</option></select></div>
+      <button type="button" class="btn primary" id="tts-go">{{ icon('spark') }} Generuj nagranie</button>
+      <small class="muted" id="tts-status"></small>
+    </div>
+  </div>
+</details>
+
 <div class="filters">
   <a class="chip {{ 'active' if not kind }}" href="/library">Wszystko ({{ items|length if not kind else '…' }})</a>
   <a class="chip {{ 'active' if kind == 'image' }}" href="/library?kind=image">Zdjęcia</a>
@@ -48,6 +61,9 @@
           <button class="btn sm primary" style="margin-top:6px">Zapisz</button>
         </form>
         <div class="row" style="margin-top:6px;gap:6px">
+          {% if a.kind in ('video', 'audio') %}
+          <button type="button" class="btn sm" data-silence="{{ a.id }}" title="Usuwa pauzy z nagrania mówionego - dynamiczny jump cut">✂ Wytnij pauzy</button>
+          {% endif %}
           {% if a.kind == 'image' and a.id != brand.logo_asset_id %}
           <form method="post" action="/library/{{ a.id }}/logo" class="inline"><button class="btn sm">Ustaw jako logo</button></form>
           {% endif %}

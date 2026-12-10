@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Edytor: {{ c.title }}{% endblock %}
+{% block main_class %}editor-main{% endblock %}
+{% block content %}
+<div class="ed" id="ed">
+  <header class="ed-top">
+    <a class="btn sm ghost" href="/content/{{ c.id }}" title="Wróć do treści">←</a>
+    <input class="ed-title" id="edTitle" value="{{ c.title }}" maxlength="255" aria-label="Tytuł">
+    <span class="ed-dur" id="edDur">0,0 s</span>
+    <div class="row" style="gap:6px;margin-left:auto">
+      <button class="btn sm ghost" id="edUndo" title="Cofnij (Ctrl+Z)">↶</button>
+      <button class="btn sm ghost" id="edRedo" title="Ponów (Ctrl+Shift+Z)">↷</button>
+      <span class="ed-save-state" id="edState"></span>
+      <button class="btn sm" id="edSave" title="Zapisz (Ctrl+S)">{{ icon('check') }} Zapisz</button>
+      <button class="btn sm primary" id="edRender">{{ icon('film') }} Zapisz i renderuj</button>
+    </div>
+  </header>
+
+  <aside class="ed-bin">
+    <div class="ed-tabs" data-group="bin">
+      <button data-tab="media" class="active">Media</button>
+      <button data-tab="audio">Audio</button>
+      <button data-tab="voice">Lektor AI</button>
+    </div>
+    <div class="ed-pane" data-pane="media">
+      <div class="ed-bin-actions">
+        <label class="btn sm">{{ icon('upload') }} Dodaj pliki<input type="file" id="edUpload" multiple accept="image/*,video/*,audio/*" hidden></label>
+      </div>
+      <p class="ed-hint">Kliknij, aby ustawić jako tło sceny. Przeciągnij na oś czasu, aby dodać nową scenę.</p>
+      <div class="ed-grid" id="edMedia"></div>
+    </div>
+    <div class="ed-pane" data-pane="audio" hidden>
+      <div class="ed-audio-list" id="edAudio"></div>
+    </div>
+    <div class="ed-pane" data-pane="voice" hidden>
+      <div class="field"><label>Tekst lektora</label><textarea id="edTtsText" rows="7" placeholder="Np. Twój rower skrzypi? Wpadnij na przegląd - w 24 godziny będzie jak nowy."></textarea>
+        <small class="muted" id="edTtsInfo"></small></div>
+      <div class="field"><label>Głos</label><select id="edTtsVoice"></select></div>
+      <div class="field"><label>Tempo <span class="hint" id="edTtsRateV">0%</span></label><input type="range" id="edTtsRate" min="-30" max="40" step="2" value="6"></div>
+      <label class="check"><input type="checkbox" id="edTtsFit" checked> Dopasuj długość scen do lektora</label>
+      <label class="check"><input type="checkbox" id="edTtsSubs" checked> Dodaj napisy karaoke</label>
+      <button class="btn primary" id="edTtsGo" style="margin-top:10px;width:100%">{{ icon('spark') }} Generuj lektora</button>
+    </div>
+  </aside>
+
+  <section class="ed-stage">
+    <div class="ed-tabs small" data-group="stage">
+      <button data-tab="live" class="active">Podgląd na żywo</button>
+      <button data-tab="final">Wyrenderowany film</button>
+    </div>
+    <div class="ed-phone" data-pane="live">
+      <img id="edFrame" alt="Podgląd klatki">
+      <div class="ed-frame-busy" id="edBusy"><span class="spin"></span></div>
+    </div>
+    <div class="ed-phone" data-pane="final" hidden>
+      <video id="edVideo" controls playsinline preload="metadata"></video>
+      <div class="ed-final-empty" id="edFinalEmpty">Film jeszcze nie jest wyrenderowany</div>
+    </div>
+    <div class="ed-transport">
+      <button class="btn sm ghost" id="edPlay" title="Odtwórz podgląd (spacja)">▶</button>
+      <span class="ed-time" id="edTime">0,0 / 0,0 s</span>
+    </div>
+  </section>
+
+  <aside class="ed-insp">
+    <div class="ed-tabs" data-group="insp">
+      <button data-tab="scene" class="active">Scena</button>
+      <button data-tab="texts">Teksty</button>
+      <button data-tab="project">Projekt</button>
+      <button data-tab="subs">Napisy</button>
+    </div>
+    <div class="ed-pane" data-pane="scene" id="edScene"></div>
+    <div class="ed-pane" data-pane="texts" id="edTexts" hidden></div>
+    <div class="ed-pane" data-pane="project" id="edProject" hidden></div>
+    <div class="ed-pane" data-pane="subs" id="edSubs" hidden></div>
+  </aside>
+
+  <section class="ed-tl">
+    <div class="ed-tl-bar">
+      <button class="btn sm" id="edAddScene">+ Scena</button>
+      <button class="btn sm ghost" id="edDupScene" title="Duplikuj scenę (Ctrl+D)">{{ icon('copy') }}</button>
+      <button class="btn sm ghost" id="edSplitScene" title="Podziel scenę w miejscu głowicy (S)">✂</button>
+      <button class="btn sm ghost" id="edDelScene" title="Usuń scenę (Delete)">{{ icon('trash') }}</button>
+      <span class="ed-hint" style="margin:0 0 0 8px">Przeciągnij scenę, aby zmienić kolejność · prawą krawędź, aby zmienić długość</span>
+      <label class="ed-zoom">Zoom <input type="range" id="edZoom" min="30" max="220" value="80"></label>
+    </div>
+    <div class="ed-tl-scroll" id="edTlScroll">
+      <div class="ed-tl-inner" id="edTl">
+        <div class="ed-ruler" id="edRuler"></div>
+        <div class="ed-track" id="edTrackV"><span class="ed-track-l">Wideo</span></div>
+        <div class="ed-track thin" id="edTrackT"><span class="ed-track-l">Teksty</span></div>
+        <div class="ed-track thin" id="edTrackS"><span class="ed-track-l">Napisy</span></div>
+        <div class="ed-track thin" id="edTrackVo"><span class="ed-track-l">Lektor</span></div>
+        <div class="ed-track thin" id="edTrackM"><span class="ed-track-l">Muzyka</span></div>
+        <div class="ed-playhead" id="edPlayhead"></div>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="ed-toast" id="edToast" hidden></div>
+<script type="application/json" id="edBoot">{{ boot|safe }}</script>
+{% endblock %}
+{% block scripts %}<script src="/static/editor.js?v={{ version }}"></script>{% endblock %}

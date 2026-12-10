@@ -2,19 +2,69 @@
 {% from "_macros.html" import icon %}
 {% block title %}Ustawienia{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Ustawienia i diagnostyka</h1><p>Konfiguracja pochodzi z pliku <code>.env</code> (zmiany wymagają restartu).</p></div></div>
+<div class="page-head"><div><h1>Ustawienia</h1><p>Klucze i połączenia zapisujesz tutaj - działają od razu, bez restartu.</p></div></div>
 <div class="split">
-  <div class="card">
-    <h2>Stan systemu</h2>
-    {% for name, ok, hint in checks %}
-    <div class="list-item">
-      <span class="dot {{ 'ok' if ok else 'warn' }}"></span>
-      <div class="grow"><b>{{ name }}</b><br><small class="muted">{{ hint }}</small></div>
-      <span class="badge {{ 'ok' if ok else 'warn' }}">{{ 'OK' if ok else 'Brak' }}</span>
+  <form class="card stack" id="config" method="post" action="/settings/config" autocomplete="off">
+    <h2>Konfiguracja</h2>
+
+    <h3 style="margin-top:4px">{{ icon('spark') }} Agent AI</h3>
+    <div class="field"><label>Klucz API Claude <span class="hint">- z console.anthropic.com</span></label>
+      <input type="password" name="ANTHROPIC_API_KEY" placeholder="{{ '•••••••• ustawiony - wpisz, aby zmienić' if values.ANTHROPIC_API_KEY else 'sk-ant-…' }}"></div>
+    <div class="grid g2">
+      <div class="field"><label>Model</label><input type="text" name="REELFORGE_AI_MODEL" value="{{ values.REELFORGE_AI_MODEL }}"></div>
+      <div class="field"><label>Staranność</label><select name="REELFORGE_AI_EFFORT">
+        {% for v, l in [('medium','Szybko'),('high','Starannie (zalecane)'),('xhigh','Bardzo starannie'),('max','Maksymalnie')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_AI_EFFORT == v }}>{{ l }}</option>{% endfor %}
+      </select></div>
     </div>
-    {% endfor %}
-  </div>
+
+    <h3>{{ icon('music') }} Studio</h3>
+    <div class="grid g2">
+      <div class="field"><label>Rozpoznawanie mowy <span class="hint">- auto-napisy</span></label><select name="REELFORGE_WHISPER_MODEL">
+        {% for v, l in [('base','Szybkie (base, 150 MB)'),('small','Dokładne (small, 480 MB)'),('medium','Bardzo dokładne (medium, 1,5 GB)'),('large-v3','Najlepsze (large-v3, 3 GB)')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_WHISPER_MODEL == v }}>{{ l }}</option>{% endfor %}
+      </select></div>
+      <div class="field"><label>Domyślny głos lektora</label><select name="REELFORGE_TTS_VOICE">
+        {% for v, l in voices %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_TTS_VOICE == v }}>{{ l }}</option>{% endfor %}
+      </select></div>
+    </div>
+
+    <h3>{{ icon('link') }} Publikacja</h3>
+    <div class="field"><label>Publiczny adres HTTPS <span class="hint">- domena lub tunel; potrzebny do logowania kont i publikacji grafik</span></label>
+      <input type="url" name="REELFORGE_PUBLIC_BASE_URL" value="{{ values.REELFORGE_PUBLIC_BASE_URL }}" placeholder="https://reelforge.twojadomena.pl"></div>
+    <div class="grid g2">
+      <div class="field"><label>Meta App ID</label><input type="text" name="META_APP_ID" value="{{ values.META_APP_ID }}"></div>
+      <div class="field"><label>Meta App Secret</label><input type="password" name="META_APP_SECRET" placeholder="{{ '•••••••• ustawiony' if values.META_APP_SECRET else '' }}"></div>
+      <div class="field"><label>TikTok Client Key</label><input type="text" name="TIKTOK_CLIENT_KEY" value="{{ values.TIKTOK_CLIENT_KEY }}"></div>
+      <div class="field"><label>TikTok Client Secret</label><input type="password" name="TIKTOK_CLIENT_SECRET" placeholder="{{ '•••••••• ustawiony' if values.TIKTOK_CLIENT_SECRET else '' }}"></div>
+    </div>
+    <div class="field"><label>Tryb TikTok</label><select name="TIKTOK_POST_MODE">
+      <option value="inbox" {{ 'selected' if values.TIKTOK_POST_MODE != 'direct' }}>Szkic w aplikacji TikTok (działa od razu)</option>
+      <option value="direct" {{ 'selected' if values.TIKTOK_POST_MODE == 'direct' }}>Publikacja bezpośrednia (po audycie aplikacji)</option>
+    </select></div>
+
+    <h3>{{ icon('gear') }} Bezpieczeństwo i region</h3>
+    <div class="grid g2">
+      <div class="field"><label>Hasło do panelu <span class="hint">- gdy panel jest dostępny z sieci</span></label>
+        <input type="password" name="REELFORGE_ADMIN_PASSWORD" placeholder="{{ '•••••••• ustawione' if values.REELFORGE_ADMIN_PASSWORD else 'brak' }}" autocomplete="new-password">
+        {% if values.REELFORGE_ADMIN_PASSWORD %}<label class="check" style="margin-top:6px"><input type="checkbox" name="clear_admin_password" value="1"> Usuń hasło</label>{% endif %}</div>
+      <div class="field"><label>Strefa czasowa <span class="hint">- po zmianie uruchom ponownie</span></label><input type="text" name="REELFORGE_TIMEZONE" value="{{ values.REELFORGE_TIMEZONE }}"></div>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <small class="muted">Plik: <code>{{ env_path }}</code></small>
+      <button class="btn primary">{{ icon('check') }} Zapisz ustawienia</button>
+    </div>
+  </form>
   <div class="stack">
+    <div class="card">
+      <h2>Stan systemu</h2>
+      {% for name, ok, hint in checks %}
+      <div class="list-item">
+        <span class="dot {{ 'ok' if ok else 'warn' }}"></span>
+        <div class="grow"><b>{{ name }}</b><br><small class="muted">{{ hint }}</small></div>
+        <span class="badge {{ 'ok' if ok else 'warn' }}">{{ 'OK' if ok else 'Brak' }}</span>
+      </div>
+      {% endfor %}
+      {% if ff_version %}<small class="muted">{{ ff_version[:60] }}</small>{% endif %}
+    </div>
     <div class="card">
       <h2>Autopilot</h2>
       <p class="muted">Gdy włączony, publikacje zaplanowane przez agenta wychodzą automatycznie, bez akceptacji. Domyślnie wyłączony - polecamy zacząć od akceptowania każdej publikacji.</p>
@@ -22,10 +72,6 @@
         <input type="hidden" name="enabled" value="{{ '0' if autopilot else '1' }}">
         <button class="btn {{ '' if autopilot else 'primary' }}"><span class="dot {{ 'ok' if autopilot else '' }}"></span> {{ 'Wyłącz autopilota' if autopilot else 'Włącz autopilota' }}</button>
       </form>
-    </div>
-    <div class="card">
-      <h2>Model AI</h2>
-      <p class="muted" style="margin:0">Model: <code>{{ settings.ai_model }}</code> · wysiłek: <code>{{ settings.ai_effort }}</code><br>Strefa czasowa: <code>{{ settings.timezone }}</code><br>TikTok domyślnie: <code>{{ settings.tiktok_post_mode }}</code><br>Graph API: <code>{{ settings.meta_graph_version }}</code></p>
     </div>
   </div>
 </div>

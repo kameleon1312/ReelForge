@@ -19,7 +19,12 @@ from PIL import Image, ImageDraw, ImageFilter
 from ..brand import BrandKit, hex_to_rgb
 from . import ffmpeg
 from .ffmpeg import RenderError
+from .beats import analyze as analyze_beats
+from .beats import snap_to_beats
+from .looks import ffmpeg_filter as ffmpeg_look
+from .preview import fit_canvas
 from .storyboard import Background, Scene, Storyboard, TextOverlay
+from .subtitles import build_track
 from .text import place_on_canvas, render_block, safe_area, text_layer
 
 
@@ -186,21 +191,47 @@ def render_scene(
     bg: Background = scene.background
 
     # ---- tło
+    look = ffmpeg_look(sb.scene_look(scene))
+    look_chain = f",{look}" if look else ""
     if bg.type == "asset":
         asset = resolve(bg.asset_id or "")
         if asset.kind == "video":
             args += ["-ss", _fmt(bg.start), "-stream_loop", "-1", "-i", str(asset.path)]
-            filters.append(
-                f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={W}:{H},fps={fps},setsar=1,trim=duration={_fmt(dur)},setpts=PTS-STARTPTS,format=rgba[bg]"
-            )
+            pre = f"[0:v]setpts=(PTS-STARTPTS)/{_fmt(bg.speed)},fps={fps}"
+            if bg.fit == "contain_blur":
+                sw, shh = max(2, W // 8), max(2, H // 8)
+                filters.append(
+                    f"{pre},split=2[va][vb];"
+                    f"[va]scale={sw}:{shh}:force_original_aspect_ratio=increase,crop={sw}:{shh},gblur=sigma=5,"
+                    f"scale={W}:{H}:flags=bicubic,eq=brightness=-0.09[vblur];"
+                    f"[vb]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos[vfg];"
+                    f"[vblur][vfg]overlay=(W-w)/2:(H-h)/2,setsar=1{look_chain},"
+                    f"trim=duration={_fmt(dur)},setpts=PTS-STARTPTS,format=rgba[bg]"
+                )
+            elif bg.fit == "contain":
+                filters.append(
+                    f"{pre},scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                    f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x{brand.dark_color.lstrip('#')},setsar=1{look_chain},"
+                    f"trim=duration={_fmt(dur)},setpts=PTS-STARTPTS,format=rgba[bg]"
+                )
+            else:
+                filters.append(
+                    f"{pre},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={W}:{H},setsar=1{look_chain},trim=duration={_fmt(dur)},setpts=PTS-STARTPTS,format=rgba[bg]"
+                )
         elif asset.kind == "image":
-            args += ["-i", str(asset.path)]
+            src = asset.path
+            if bg.fit != "cover":  # zdjęcie na rozmytym tle / z pasami - przygotowane w Pillow
+                with Image.open(asset.path) as im:
+                    canvas = fit_canvas(im, (W * PRESCALE, H * PRESCALE), bg.fit, brand.dark_color)
+                src = workdir / f"{tag}_fit.jpg"
+                canvas.save(src, quality=93)
+            args += ["-i", str(src)]
             z, x, y = _motion_expr(bg.motion, frames)
             filters.append(
                 f"[0:v]scale={W * PRESCALE}:{H * PRESCALE}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={W * PRESCALE}:{H * PRESCALE},setsar=1,"
-                f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps},"
+                f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps}{look_chain},"
                 f"trim=duration={_fmt(dur)},format=rgba[bg]"
             )
         else:
@@ -212,7 +243,7 @@ def render_scene(
         args += ["-i", str(grad)]
         z, x, y = _motion_expr("zoom_in" if bg.motion != "none" else "none", frames)
         filters.append(
-            f"[0:v]scale={W * 2}:{H * 2},zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps},"
+            f"[0:v]scale={W * 2}:{H * 2},zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps}{look_chain},"
             f"trim=duration={_fmt(dur)},format=rgba[bg]"
         )
 
@@ -275,7 +306,7 @@ def render_scene(
     ffmpeg.run(
         [
             *args,
-            "-filter_complex", ";".join(filters),
+            *ffmpeg.filter_complex_args(";".join(filters), workdir / f"{tag}.graph"),
             "-map", "[vout]",
             "-t", _fmt(dur),
             "-r", str(fps),
@@ -290,26 +321,54 @@ def render_scene(
 # --------------------------------------------------------------------------- montaż
 
 
+def _atempo(speed: float) -> str:
+    """atempo przyjmuje 0.5-2.0 - większe zmiany składamy z kilku filtrów."""
+    parts, s = [], speed
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    if abs(s - 1.0) > 1e-3:
+        parts.append(f"atempo={s:.4f}")
+    return ",".join(parts)
+
+
+def render_scene_audio(scene: Scene, index: int, sb: Storyboard, resolve: AssetResolver, workdir: Path) -> Path | None:
+    """Oryginalny dźwięk klipu wideo sceny (z prędkością i wejściem/wyjściem pod przejścia)."""
+    bg = scene.background
+    if bg.type != "asset" or bg.audio_volume <= 0 or not bg.asset_id:
+        return None
+    asset = resolve(bg.asset_id)
+    if asset.kind != "video" or not ffmpeg.probe(asset.path).has_audio:
+        return None
+    dur = scene.duration
+    td = sb.effective_transition
+    fade_in = td if index > 0 else 0.06
+    fade_out = td if index < len(sb.scenes) - 1 else 0.3
+    chain = [c for c in (_atempo(bg.speed),) if c]
+    chain += [
+        "aformat=sample_rates=48000:channel_layouts=stereo",
+        "apad",
+        f"atrim=0:{_fmt(dur)}",
+        "asetpts=PTS-STARTPTS",
+        f"afade=t=in:d={_fmt(fade_in)}",
+        f"afade=t=out:st={_fmt(max(0.0, dur - fade_out))}:d={_fmt(fade_out)}",
+        f"volume={_fmt(bg.audio_volume)}",
+    ]
+    out = workdir / f"scene_{index:02d}.wav"
+    ffmpeg.run([
+        "-ss", _fmt(bg.start), "-stream_loop", "-1", "-i", str(asset.path),
+        "-t", _fmt(dur * bg.speed + 0.2), "-vn", "-af", ",".join(chain), "-ar", "48000", "-ac", "2", str(out),
+    ])
+    return out
+
+
 def _subtitle_track(sb: Storyboard, brand: BrandKit, workdir: Path, total: float) -> Path | None:
     if not sb.subtitles:
         return None
-    W, H = sb.size
-    blank = workdir / "sub_blank.png"
-    Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
-    entries: list[tuple[Path, float]] = []
-    t = 0.0
-    for i, cue in enumerate(sorted(sb.subtitles, key=lambda c: c.start)):
-        start, end = max(cue.start, t), min(cue.end, total)
-        if end <= start:
-            continue
-        if start > t:
-            entries.append((blank, start - t))
-        p = workdir / f"sub_{i:03d}.png"
-        text_layer(cue.text, "caption", brand, (W, H), "lower").save(p)
-        entries.append((p, end - start))
-        t = end
-    if t < total:
-        entries.append((blank, total - t))
+    entries = build_track(sb, brand, workdir, total)
     return _write_concat(entries, workdir / "subs.ffconcat")
 
 
@@ -348,10 +407,24 @@ def render_storyboard(
     fps = sb.fps
     say = progress or (lambda _m: None)
 
+    if sb.beat_sync and sb.music and len(sb.scenes) > 1:
+        say("Dopasowuję cięcia do rytmu muzyki")
+        try:
+            m = resolve(sb.music.asset_id)
+            info = analyze_beats(m.path, start=sb.music.start, duration=sb.total_duration + 15)
+            if info.beats and info.strength > 0.05:
+                sb = snap_to_beats(sb, info.beats)
+        except (RenderError, ValueError):
+            pass  # brak wyraźnego rytmu - zostają oryginalne długości scen
+
     segments = []
+    scene_audio: list[tuple[int, Path]] = []
     for i, sc in enumerate(sb.scenes):
         say(f"Renderuję scenę {i + 1}/{len(sb.scenes)}")
         segments.append(render_scene(sc, i, sb, brand, resolve, workdir))
+        wav = render_scene_audio(sc, i, sb, resolve, workdir)
+        if wav:
+            scene_audio.append((i, wav))
 
     total = sb.total_duration
     td = sb.effective_transition
@@ -390,6 +463,14 @@ def render_storyboard(
         args += ["-loop", "1", "-framerate", str(fps), "-t", _fmt(total), "-i", str(layer)]
         f.append(f"[{last}][{n_in}:v]overlay=0:0:format=auto[vl]")
         last, n_in = "vl", n_in + 1
+
+    if sb.progress_bar:
+        r, g, b = hex_to_rgb(brand.primary_color)
+        bar_h = max(6, H // 200)
+        args += ["-f", "lavfi", "-t", _fmt(total), "-i", f"color=c=0x{r:02x}{g:02x}{b:02x}:s={W}x{bar_h}:r={fps}"]
+        f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h={bar_h}:color=white@0.28:t=fill[pb0]")
+        f.append(f"[pb0][{n_in}:v]overlay=x='-w+w*t/{_fmt(total)}':y=0:format=auto[pb]")
+        last, n_in = "pb", n_in + 1
     f.append(f"[{last}]format=yuv420p[vout]")
 
     # ---- audio
@@ -417,14 +498,34 @@ def render_storyboard(
         )
         vo_lbl, n_in = "vo", n_in + 1
 
-    if music_lbl and vo_lbl:
-        f.append("[vo]asplit=2[vo1][vo2]")
+    # oryginalny dźwięk klipów - każdy w swoim miejscu osi czasu
+    starts = sb.scene_starts()
+    clip_lbls = []
+    for i, wav in scene_audio:
+        ms = int(round(starts[i] * 1000))
+        args += ["-i", str(wav)]
+        f.append(f"[{n_in}:a]adelay={ms}|{ms}[c{i}]")
+        clip_lbls.append(f"c{i}")
+        n_in += 1
+    voice = [x for x in (vo_lbl, *clip_lbls) if x]
+    voice_lbl = None
+    if len(voice) == 1 and not clip_lbls:
+        voice_lbl = voice[0]
+    elif voice:
+        f.append(
+            "".join(f"[{x}]" for x in voice)
+            + f"amix=inputs={len(voice)}:normalize=0:duration=longest,apad,atrim=0:{_fmt(total)},asetpts=PTS-STARTPTS[voice]"
+        )
+        voice_lbl = "voice"
+
+    if music_lbl and voice_lbl:
+        f.append(f"[{voice_lbl}]asplit=2[vo1][vo2]")
         f.append("[mus][vo1]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]")
         f.append("[duck][vo2]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
     elif music_lbl:
         f.append("[mus]alimiter=limit=0.95[aout]")
-    elif vo_lbl:
-        f.append("[vo]alimiter=limit=0.95[aout]")
+    elif voice_lbl:
+        f.append(f"[{voice_lbl}]alimiter=limit=0.95[aout]")
     else:
         args += ["-f", "lavfi", "-t", _fmt(total), "-i", "anullsrc=r=48000:cl=stereo"]
         f.append(f"[{n_in}:a]anull[aout]")
@@ -434,7 +535,7 @@ def render_storyboard(
     ffmpeg.run(
         [
             *args,
-            "-filter_complex", ";".join(f),
+            *ffmpeg.filter_complex_args(";".join(f), workdir / "assemble.graph"),
             "-map", "[vout]", "-map", "[aout]",
             "-t", _fmt(total),
             "-r", str(fps),
@@ -447,7 +548,6 @@ def render_storyboard(
     )
 
     # ---- okładka
-    starts = sb.scene_starts()
     if sb.cover_time is not None:
         cover_t = min(max(0.0, sb.cover_time), max(0.0, total - 0.05))
     else:

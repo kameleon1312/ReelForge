@@ -39,10 +39,15 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture(scope="session")
 def media_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Przykładowe pliki: zdjęcie, klip wideo, muzyka."""
+    from reelforge.render import ffmpeg as rf_ffmpeg
+
+    exe = rf_ffmpeg.ffmpeg_bin()
+    if exe is None:
+        pytest.skip("ffmpeg niedostępny - testy renderu pominięte")
     d = tmp_path_factory.mktemp("media")
 
     def ff(*args: str) -> None:
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *args], check=True)
+        subprocess.run([exe, "-loglevel", "error", "-y", *args], check=True)
 
     ff("-f", "lavfi", "-i", "testsrc2=s=1600x1200:d=1", "-frames:v", "1", str(d / "photo.jpg"))
     ff("-f", "lavfi", "-i", "testsrc2=s=900x1600:d=1", "-frames:v", "1", str(d / "portrait.png"))
