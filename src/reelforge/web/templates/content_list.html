@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf, status, content_media %}
+{% block title %}Treści{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Treści</h1><p>Wszystko, co powstało - z AI lub z szybkich szablonów.</p></div>
+  <div class="row">
+    <form method="get" action="/content" class="row"><input type="hidden" name="kind" value="{{ kind }}"><input type="search" name="q" value="{{ q }}" placeholder="Szukaj po tytule…" style="width:220px"></form>
+    <a class="btn" href="/create">{{ icon('bolt') }} Szybki start</a>
+    <a class="btn primary" href="/studio">{{ icon('spark') }} Studio AI</a>
+  </div>
+</div>
+<div class="filters">
+  <a class="chip {{ 'active' if not kind }}" href="/content">Wszystkie</a>
+  {% for k in ['reel','sales_video','post','carousel','story'] %}<a class="chip {{ 'active' if kind == k }}" href="/content?kind={{ k }}">{{ KIND[k] }}</a>{% endfor %}
+  <a class="chip {{ 'active' if kind == 'idea' }}" href="/content?kind=idea">Pomysły{% if ideas %} ({{ ideas }}){% endif %}</a>
+</div>
+
+{% if kind == 'idea' %}
+<div class="card">
+  {% for c in items %}
+  <div class="list-item">
+    <div class="grow">
+      <b>{{ c.title }}</b> <span class="badge">{{ KIND.get(c.spec.get('format_hint', ''), 'Pomysł') }}</span>
+      {% if c.planned_for %}<small class="muted"> · {{ c.planned_for|local('%d.%m %H:%M') }}</small>{% endif %}
+      <div class="muted" style="font-size:13.5px;margin-top:3px;white-space:pre-wrap">{{ c.brief }}</div>
+    </div>
+    <a class="btn sm" href="/studio" onclick="sessionStorage.setItem('rf_prompt', {{ ('Wyprodukuj treść z planu: „' ~ c.title ~ '” (' ~ KIND.get(c.spec.get('format_hint',''), 'rolka') ~ '). Założenia: ' ~ c.brief)|tojson }})">{{ icon('spark') }} Wyprodukuj z AI</a>
+    <form method="post" action="/content/{{ c.id }}/delete" class="inline" onsubmit="return confirm('Usunąć pomysł?')"><button class="btn sm ghost">{{ icon('trash') }}</button></form>
+  </div>
+  {% else %}
+  <div class="empty">{{ icon('cal') }}<p>Brak pomysłów. Poproś agenta: „Zaplanuj treści na tydzień”.</p></div>
+  {% endfor %}
+</div>
+{% else %}
+  {% if items %}
+  <div class="tiles">
+    {% for c in items %}
+    <a class="tile" href="/content/{{ c.id }}">
+      {{ content_media(c, c.kind in ['reel','sales_video','story']) }}
+      <div class="body">
+        <div class="title">{{ c.title }}</div>
+        <div class="meta">
+          {{ status(c.status) }}
+          {% for p in c.publications if p.status != 'cancelled' %}{{ pf(p.platform) }}{% endfor %}
+        </div>
+        <small class="muted">{{ c.updated_at|local('%d.%m %H:%M') }}{% if c.created_by == 'agent' %} · AI{% endif %}</small>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card empty">{{ icon('film') }}<p>Brak treści{% if kind or q %} dla wybranych filtrów{% endif %}.</p><a class="btn primary" href="/studio">{{ icon('spark') }} Stwórz z AI</a></div>
+  {% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}{% if items|selectattr('status', 'equalto', 'rendering')|list %}<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}{% endblock %}

@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf, status %}
+{% block title %}{{ c.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="link" href="/content">← Treści</a>
+    <h1 style="margin-top:6px">{{ c.title }}</h1>
+    <div class="row"><span class="badge">{{ KIND.get(c.kind, c.kind) }}</span>{{ status(c.status) }}
+      {% if c.duration %}<small class="muted">{{ '%.1f'|format(c.duration) }} s</small>{% endif %}
+      <small class="muted">· utworzono {{ c.created_at|local }}{% if c.created_by == 'agent' %} przez agenta AI{% endif %}</small>
+    </div>
+  </div>
+  <div class="row">
+    {% if c.outputs %}
+      {% for o in c.outputs %}{% if loop.first or c.outputs|length <= 1 %}<a class="btn" href="{{ o|media }}" download>{{ icon('download') }} Pobierz{% if c.outputs|length > 1 %} ({{ c.outputs|length }}){% endif %}</a>{% endif %}{% endfor %}
+    {% endif %}
+    {% if c.kind != 'idea' %}<form method="post" action="/content/{{ c.id }}/render" class="inline"><button class="btn">{{ icon('refresh') }} Renderuj ponownie</button></form>{% endif %}
+    <form method="post" action="/content/{{ c.id }}/duplicate" class="inline"><button class="btn">{{ icon('copy') }} Duplikuj</button></form>
+    <form method="post" action="/content/{{ c.id }}/delete" class="inline" onsubmit="return confirm('Usunąć treść wraz z plikami?')"><button class="btn danger">{{ icon('trash') }}</button></form>
+  </div>
+</div>
+
+<div class="split-l">
+  <div>
+    <div id="preview" data-status="{{ c.status }}" data-id="{{ c.id }}">
+      {% if c.status == 'rendering' %}
+        <div class="render-wait"><div><span class="spin"></span><p style="margin-top:12px">Renderowanie…<br><small>Strona odświeży się automatycznie</small></p></div></div>
+      {% elif c.status == 'failed' %}
+        <div class="card" style="border-color:rgba(255,84,112,.4)"><h3 style="color:var(--err)">Błąd renderowania</h3><pre style="white-space:pre-wrap;font-size:12.5px;color:#ffb3c0;margin:0">{{ c.error }}</pre></div>
+      {% elif card.video %}
+        <div class="preview phone"><video src="{{ card.video }}" controls playsinline preload="metadata" poster="{{ card.cover }}"></video></div>
+      {% elif card.images %}
+        {% if card.images|length == 1 %}<div class="preview"><img src="{{ card.images[0] }}" alt=""></div>
+        {% else %}<div class="slides">{% for im in card.images %}<a href="{{ im }}" target="_blank"><img src="{{ im }}" alt="slajd {{ loop.index }}"></a>{% endfor %}</div>{% endif %}
+      {% elif c.kind == 'idea' %}
+        <div class="card"><h3>Pomysł</h3><p style="white-space:pre-wrap">{{ c.brief }}</p>{% if c.planned_for %}<small class="muted">Planowane: {{ c.planned_for|local }}</small>{% endif %}</div>
+      {% endif %}
+    </div>
+    {% if c.brief and c.kind != 'idea' %}<div class="card" style="margin-top:16px"><h3>Założenia</h3><p class="muted" style="margin:0;white-space:pre-wrap">{{ c.brief }}</p></div>{% endif %}
+  </div>
+
+  <div class="stack">
+    <div class="card" id="publish">
+      <div class="card-head"><h2>Publikacja</h2></div>
+      {% if pubs %}
+        {% for p in pubs %}
+        <div class="list-item">
+          {{ pf(p.platform) }}
+          <div class="grow">
+            <div class="row"><b>{{ p.account.name if p.account else '(usunięte konto)' }}</b>{{ status(p.status) }}</div>
+            <small class="muted">{{ 'Opublikowano ' ~ (p.published_at|local) if p.published_at else 'Termin: ' ~ (p.scheduled_at|local) }}{% if p.attempts and p.status != 'published' %} · próba {{ p.attempts }}{% endif %}</small>
+            {% if p.permalink %}<br><a class="link" href="{{ p.permalink }}" target="_blank" rel="noopener">Zobacz post ↗</a>{% endif %}
+            {% if p.remote_state.get('note') %}<br><small style="color:var(--warn)">{{ p.remote_state.note }}</small>{% endif %}
+            {% if p.last_error and p.status != 'published' %}<br><small style="color:var(--err)">{{ p.last_error }}</small>{% endif %}
+            {% if p.metrics %}<br><small class="muted">{% for k, v in p.metrics.items() %}{{ k }}: <b>{{ v|num }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</small>{% endif %}
+          </div>
+          <div class="row" style="gap:6px">
+          {% if p.status == 'pending_approval' %}
+            <form method="post" action="/publications/{{ p.id }}/approve" class="inline"><button class="btn sm primary">{{ icon('check') }} Zatwierdź</button></form>
+          {% endif %}
+          {% if p.status in ['pending_approval', 'scheduled', 'failed'] %}
+            <form method="post" action="/publications/{{ p.id }}/now" class="inline" onsubmit="return confirm('Opublikować teraz?')"><button class="btn sm" title="Opublikuj teraz">{{ icon('send') }}</button></form>
+            <form method="post" action="/publications/{{ p.id }}/cancel" class="inline"><button class="btn sm ghost" title="Anuluj">{{ icon('x') }}</button></form>
+          {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+        <hr>
+      {% endif %}
+
+      {% if c.status == 'ready' %}
+        {% if accounts %}
+        <form method="post" action="/content/{{ c.id }}/schedule" id="schedule-form">
+          <label>Konta</label>
+          <div class="stack" style="margin-bottom:12px">
+            {% for a in accounts %}
+            <label class="check" style="{{ '' if compat[a.id] and a.active else 'opacity:.45' }}">
+              <input type="checkbox" name="account_ids" value="{{ a.id }}" data-platform="{{ a.platform }}" data-account="{{ a.id }}" {{ '' if compat[a.id] and a.active else 'disabled' }}>
+              {{ pf(a.platform) }} {{ a.name }}{% if a.username and a.username != a.name %} <small class="muted">@{{ a.username }}</small>{% endif %}
+              {% if not compat[a.id] %}<small class="muted">- nieobsługiwany format</small>{% elif not a.active %}<small style="color:var(--err)">- połącz ponownie</small>{% endif %}
+            </label>
+            {% endfor %}
+          </div>
+          {% if not public_ok and not card.video %}<div class="banner" style="font-size:13px">Instagram i TikTok pobierają grafiki z publicznego adresu - ustaw <code>REELFORGE_PUBLIC_BASE_URL</code> (Facebook działa bez tego).</div>{% endif %}
+          <div class="platform-opts" data-for="tiktok" hidden>
+            <b>{{ pf('tiktok') }} Ustawienia TikTok</b>
+            <div id="tt-info" class="muted" style="font-size:13px;margin:6px 0"></div>
+            <div class="field"><label>Kto może oglądać</label>
+              <select name="tiktok_privacy" id="tt-privacy">
+                <option value="PUBLIC_TO_EVERYONE">Wszyscy</option><option value="MUTUAL_FOLLOW_FRIENDS">Znajomi</option>
+                <option value="FOLLOWER_OF_CREATOR">Obserwujący</option><option value="SELF_ONLY">Tylko ja</option>
+              </select></div>
+            <div class="row">
+              <label class="check"><input type="checkbox" name="tiktok_disable_comment" value="1"> Wyłącz komentarze</label>
+              <label class="check"><input type="checkbox" name="tiktok_disable_duet" value="1"> Bez duetów</label>
+              <label class="check"><input type="checkbox" name="tiktok_disable_stitch" value="1"> Bez stitch</label>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <label class="check"><input type="checkbox" name="tiktok_brand_organic" value="1"> Promuję własną markę</label>
+              <label class="check"><input type="checkbox" name="tiktok_brand_content" value="1"> Treść sponsorowana (partner)</label>
+              <label class="check"><input type="checkbox" name="tiktok_aigc" value="1"> Oznacz jako treść AI</label>
+            </div>
+            <small class="muted">Publikując, akceptujesz <a class="link" href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">zasady użycia muzyki TikTok</a>.</small>
+          </div>
+          <div class="platform-opts" data-for="instagram" hidden>
+            <b>{{ pf('instagram') }} Ustawienia Instagram</b>
+            <label class="check" style="margin-top:8px"><input type="hidden" name="ig_share_to_feed" value="0"><input type="checkbox" name="ig_share_to_feed" value="1" checked> Pokaż rolkę również w siatce profilu</label>
+          </div>
+          <div class="field" style="margin-top:14px"><label>Kiedy</label>
+            <div class="row">
+              <label class="check"><input type="radio" name="mode" value="schedule" checked> Zaplanuj</label>
+              <input type="datetime-local" name="when" value="{{ default_when }}" style="width:auto">
+              <label class="check"><input type="radio" name="mode" value="now"> Teraz</label>
+            </div>
+          </div>
+          <button class="btn primary" style="width:100%" type="submit">{{ icon('send') }} Zaplanuj publikację</button>
+          <small class="muted" style="display:block;margin-top:8px">Opisy z sekcji poniżej (z hashtagami) zostaną użyte automatycznie.</small>
+        </form>
+        {% else %}
+          <p class="muted">Najpierw <a class="link" href="/accounts">połącz konta</a>.</p>
+        {% endif %}
+      {% elif c.status != 'idea' %}
+        <p class="muted">Publikacja będzie dostępna po zakończeniu renderu.</p>
+      {% endif %}
+    </div>
+
+    <div class="card" id="captions">
+      <div class="tabs" data-tabs>
+        <button type="button" class="active" data-tab="cap-edit">Opisy</button>
+        <button type="button" data-tab="cap-preview">Podgląd finalny</button>
+        {% if c.kind != 'idea' %}<button type="button" data-tab="spec">Scenariusz (JSON)</button>{% endif %}
+      </div>
+      <div class="tab-panel active" id="cap-edit">
+        <form method="post" action="/content/{{ c.id }}/captions">
+          <div class="field"><label>Tytuł roboczy</label><input type="text" name="title" value="{{ c.title }}"></div>
+          <div class="field"><label>Opis domyślny <span class="hint">- dla wszystkich platform</span></label>
+            <textarea name="default" data-count="2200" rows="5">{{ c.captions.get('default', '') }}</textarea></div>
+          <details {{ 'open' if c.captions.get('instagram') or c.captions.get('tiktok') or c.captions.get('facebook') }}>
+            <summary class="muted" style="cursor:pointer;margin-bottom:10px">Osobne opisy dla platform</summary>
+            <div class="field"><label>{{ pf('instagram') }} Instagram</label><textarea name="instagram" data-count="2200" rows="4">{{ c.captions.get('instagram', '') }}</textarea></div>
+            <div class="field"><label>{{ pf('tiktok') }} TikTok</label><textarea name="tiktok" data-count="2200" rows="3">{{ c.captions.get('tiktok', '') }}</textarea></div>
+            <div class="field"><label>{{ pf('facebook') }} Facebook</label><textarea name="facebook" data-count="63206" rows="4">{{ c.captions.get('facebook', '') }}</textarea></div>
+          </details>
+          <div class="field"><label>Hashtagi <span class="hint">- oddzielone spacją; stałe hashtagi marki dodają się same</span></label>
+            <input type="text" name="hashtags" value="{{ c.hashtags|join(' ') }}"></div>
+          <button class="btn primary">{{ icon('check') }} Zapisz opisy</button>
+        </form>
+      </div>
+      <div class="tab-panel" id="cap-preview">
+        {% for pl, text in previews.items() %}
+        <div style="margin-bottom:14px">
+          <div class="row between"><b>{{ pf(pl) }} {{ PLATFORM[pl] }}</b><small class="muted">{{ text|length }} znaków</small></div>
+          <div style="white-space:pre-wrap;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:6px;font-size:14px">{{ text }}</div>
+          {% for i in issues[pl] %}<small style="color:var(--err)">{{ i }}</small><br>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+      {% if c.kind != 'idea' %}
+      <div class="tab-panel" id="spec">
+        <form method="post" action="/content/{{ c.id }}/spec">
+          <textarea class="code" name="spec" spellcheck="false">{{ spec_json }}</textarea>
+          <div class="row" style="margin-top:10px"><button class="btn primary">{{ icon('refresh') }} Zapisz i renderuj</button><small class="muted">Zaawansowane: edycja scen, tekstów, czasów i animacji.</small></div>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>RF.contentDetail();</script>{% endblock %}

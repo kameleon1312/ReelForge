@@ -1,0 +1,19 @@
+{% from "_macros.html" import icon %}<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Logowanie · ReelForge</title>
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+</head>
+<body>
+<div class="login-wrap">
+  <form method="post" action="/login" class="card login-box">
+    <div class="logo" style="padding:0 0 18px"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>ReelForge</div>
+    {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.message }}</div>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="field"><label>Hasło</label><input type="password" name="password" autofocus required autocomplete="current-password"></div>
+    <button class="btn primary" style="width:100%">Zaloguj</button>
+  </form>
+</div>
+</body>
+</html>

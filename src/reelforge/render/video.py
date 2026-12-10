@@ -1,0 +1,483 @@
+"""Renderer wideo: scenariusz -> gotowy plik MP4 (H.264/AAC, zgodny z Reels/TikTok/FB).
+
+Etapy:
+1. każda scena renderowana osobno (tło + ruch kamery + przyciemnienie + animowane teksty),
+2. montaż: przejścia (xfade), napisy, znak wodny, muzyka z duckingiem pod lektora,
+3. okładka (JPEG) z wybranej klatki.
+"""
+
+from __future__ import annotations
+
+import math
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from PIL import Image, ImageDraw, ImageFilter
+
+from ..brand import BrandKit, hex_to_rgb
+from . import ffmpeg
+from .ffmpeg import RenderError
+from .storyboard import Background, Scene, Storyboard, TextOverlay
+from .text import place_on_canvas, render_block, safe_area, text_layer
+
+
+@dataclass
+class ResolvedAsset:
+    path: Path
+    kind: str  # image | video | audio
+    duration: float | None = None
+
+
+AssetResolver = Callable[[str], ResolvedAsset]
+
+
+@dataclass
+class RenderResult:
+    video: Path
+    cover: Path
+    duration: float
+    width: int
+    height: int
+
+
+PRESCALE = 3  # nadpróbkowanie zdjęć - płynny ruch kamery bez "drgań" zoompan
+
+
+def _fmt(x: float) -> str:
+    return f"{x:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+# --------------------------------------------------------------------------- grafiki pomocnicze
+
+
+def make_gradient(size: tuple[int, int], c1: str, c2: str, dest: Path, glow_color: str | None = None) -> Path:
+    w, h = size
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    small = Image.new("RGB", (2, 256))
+    px = small.load()
+    for y in range(256):
+        t = y / 255
+        t = t * t * (3 - 2 * t)
+        col = (int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t))
+        px[0, y] = col
+        px[1, y] = col
+    img = small.resize((w, h), Image.Resampling.BICUBIC)
+    # miękka poświata dla głębi
+    glow = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(glow).ellipse((-w * 0.35, -h * 0.2, w * 0.95, h * 0.5), fill=95)
+    ImageDraw.Draw(glow).ellipse((w * 0.4, h * 0.7, w * 1.4, h * 1.2), fill=55)
+    glow = glow.filter(ImageFilter.GaussianBlur(w // 5))
+    tint = hex_to_rgb(glow_color) if glow_color else (255, 255, 255)
+    img = Image.composite(Image.new("RGB", (w, h), tint), img, glow)
+    img.save(dest, quality=95)
+    return dest
+
+
+def make_dim_overlay(size: tuple[int, int], strength: float, dest: Path) -> Path:
+    """Przyciemnienie: równomierne + mocniejsze u góry i dołu (czytelność tekstu)."""
+    w, h = size
+    base = int(255 * strength * 0.55)
+    grad = Image.new("L", (1, 256))
+    gp = grad.load()
+    for y in range(256):
+        t = y / 255
+        edge = max(0.0, 1 - t / 0.3) ** 2 + max(0.0, (t - 0.55) / 0.45) ** 1.6
+        gp[0, y] = min(235, int(base + 255 * strength * 0.75 * edge))
+    alpha = grad.resize((w, h), Image.Resampling.BICUBIC)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    img.putalpha(alpha)
+    img.save(dest)
+    return dest
+
+
+# --------------------------------------------------------------------------- sceny
+
+
+def _motion_expr(motion: str, frames: int) -> tuple[str, str, str]:
+    p = f"(on/{max(1, frames - 1)})"
+    e = f"({p}*{p}*(3-2*{p}))"  # smoothstep
+    cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    if motion == "zoom_in":
+        return f"1+0.14*{e}", cx, cy
+    if motion == "zoom_out":
+        return f"1.14-0.14*{e}", cx, cy
+    if motion == "pan_left":
+        return "1.15", f"(iw-iw/zoom)*(1-{e})", cy
+    if motion == "pan_right":
+        return "1.15", f"(iw-iw/zoom)*{e}", cy
+    if motion == "pan_up":
+        return "1.15", cx, f"(ih-ih/zoom)*(1-{e})"
+    if motion == "pan_down":
+        return "1.15", cx, f"(ih-ih/zoom)*{e}"
+    return "1", "0", "0"
+
+
+def _anim_frames(
+    ov: TextOverlay, brand: BrandKit, size: tuple[int, int], fps: int, workdir: Path, tag: str
+) -> list[tuple[Path, float]]:
+    """Klatki animacji 'pop' (skalowanie ze sprężyną) i 'typewriter' (pisanie)."""
+    frames: list[tuple[Path, float]] = []
+    dt = 1 / fps
+    if ov.animation == "typewriter":
+        txt = ov.text
+        steps = min(len(txt), max(6, int(len(txt) * 0.9)))
+        per = max(dt, min(0.06, 1.2 / max(1, steps)))
+        for i in range(1, steps + 1):
+            part = txt[: math.ceil(len(txt) * i / steps)]
+            p = workdir / f"{tag}_tw{i:03d}.png"
+            text_layer(part, ov.style, brand, size, ov.position).save(p)
+            frames.append((p, per))
+        return frames
+    # pop
+    full = render_block(ov.text, ov.style, brand, max_width=size[0] - sum(
+        (safe_area(*size).left, safe_area(*size).right)) + 60, scale=size[0] / 1080)
+    _, (x0, y0, x1, y1) = place_on_canvas(full, size, ov.position)
+    cxy = ((x0 + x1) / 2, (y0 + y1) / 2)
+    n = max(6, int(0.42 * fps))
+    for i in range(n):
+        t = (i + 1) / n
+        # sprężyna: przestrzelenie ~8% i powrót
+        s = 1 - math.exp(-6 * t) * math.cos(7.5 * t)
+        s = max(0.05, s)
+        bw, bh = max(1, int(full.width * s)), max(1, int(full.height * s))
+        blk = full.resize((bw, bh), Image.Resampling.LANCZOS)
+        if t < 0.35:
+            a = blk.getchannel("A").point(lambda v, k=t / 0.35: int(v * k))
+            blk.putalpha(a)
+        layer = Image.new("RGBA", size, (0, 0, 0, 0))
+        layer.alpha_composite(blk, (int(cxy[0] - bw / 2), int(cxy[1] - bh / 2)))
+        p = workdir / f"{tag}_pop{i:03d}.png"
+        layer.save(p)
+        frames.append((p, dt))
+    return frames
+
+
+def _write_concat(entries: list[tuple[Path, float]], dest: Path) -> Path:
+    lines = ["ffconcat version 1.0"]
+    for path, dur in entries:
+        lines.append(f"file '{path.resolve().as_posix()}'")
+        lines.append(f"duration {_fmt(max(dur, 0.001))}")
+    if entries:  # ostatni plik musi być powtórzony, aby respektować duration
+        lines.append(f"file '{entries[-1][0].resolve().as_posix()}'")
+    dest.write_text("\n".join(lines) + "\n")
+    return dest
+
+
+def render_scene(
+    scene: Scene,
+    index: int,
+    sb: Storyboard,
+    brand: BrandKit,
+    resolve: AssetResolver,
+    workdir: Path,
+) -> Path:
+    W, H = sb.size
+    fps = sb.fps
+    dur = scene.duration
+    frames = max(1, round(dur * fps))
+    out = workdir / f"scene_{index:02d}.mp4"
+    tag = f"s{index:02d}"
+
+    args: list[str] = []
+    filters: list[str] = []
+    bg: Background = scene.background
+
+    # ---- tło
+    if bg.type == "asset":
+        asset = resolve(bg.asset_id or "")
+        if asset.kind == "video":
+            args += ["-ss", _fmt(bg.start), "-stream_loop", "-1", "-i", str(asset.path)]
+            filters.append(
+                f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={W}:{H},fps={fps},setsar=1,trim=duration={_fmt(dur)},setpts=PTS-STARTPTS,format=rgba[bg]"
+            )
+        elif asset.kind == "image":
+            args += ["-i", str(asset.path)]
+            z, x, y = _motion_expr(bg.motion, frames)
+            filters.append(
+                f"[0:v]scale={W * PRESCALE}:{H * PRESCALE}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={W * PRESCALE}:{H * PRESCALE},setsar=1,"
+                f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps},"
+                f"trim=duration={_fmt(dur)},format=rgba[bg]"
+            )
+        else:
+            raise RenderError(f"Zasób {bg.asset_id} to {asset.kind} - tłem może być obraz lub wideo")
+    else:
+        c1 = bg.color or (brand.secondary_color if bg.type == "gradient" else brand.dark_color)
+        c2 = bg.color2 or (brand.dark_color if bg.type == "gradient" else c1)
+        grad = make_gradient((W, H), c1, c2, workdir / f"{tag}_bg.jpg", glow_color=brand.primary_color)
+        args += ["-i", str(grad)]
+        z, x, y = _motion_expr("zoom_in" if bg.motion != "none" else "none", frames)
+        filters.append(
+            f"[0:v]scale={W * 2}:{H * 2},zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps},"
+            f"trim=duration={_fmt(dur)},format=rgba[bg]"
+        )
+
+    last = "bg"
+    n_in = 1
+
+    # ---- przyciemnienie
+    if scene.dim > 0.01:
+        dim = make_dim_overlay((W, H), scene.dim, workdir / f"{tag}_dim.png")
+        args += ["-loop", "1", "-framerate", str(fps), "-t", _fmt(dur), "-i", str(dim)]
+        filters.append(f"[{last}][{n_in}:v]overlay=0:0:format=auto[d0]")
+        last, n_in = "d0", n_in + 1
+
+    # ---- teksty
+    for k, ov in enumerate(scene.texts):
+        start = ov.start
+        end = min(ov.end if ov.end is not None else dur, dur)
+        fade_out = end < dur - 0.05
+        lbl = f"t{k}"
+        if ov.animation in ("pop", "typewriter"):
+            blank = workdir / f"{tag}_blank.png"
+            if not blank.exists():
+                Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
+            anim = _anim_frames(ov, brand, (W, H), fps, workdir, f"{tag}_{k}")
+            final = workdir / f"{tag}_{k}_final.png"
+            text_layer(ov.text, ov.style, brand, (W, H), ov.position).save(final)
+            used = sum(d for _, d in anim)
+            entries: list[tuple[Path, float]] = []
+            if start > 0:
+                entries.append((blank, start))
+            entries += anim
+            entries.append((final, max(0.04, end - start - used)))
+            if end < dur:
+                entries.append((blank, dur - end))
+            cc = _write_concat(entries, workdir / f"{tag}_{k}.ffconcat")
+            args += ["-f", "concat", "-safe", "0", "-i", str(cc)]
+            chain = f"[{n_in}:v]fps={fps},format=rgba"
+            if fade_out:
+                chain += f",fade=t=out:st={_fmt(end - 0.25)}:d=0.25:alpha=1"
+            filters.append(chain + f"[{lbl}]")
+            filters.append(f"[{last}][{lbl}]overlay=0:0:format=auto:eof_action=pass[o{k}]")
+        else:
+            png = workdir / f"{tag}_{k}.png"
+            text_layer(ov.text, ov.style, brand, (W, H), ov.position).save(png)
+            args += ["-loop", "1", "-framerate", str(fps), "-t", _fmt(dur), "-i", str(png)]
+            chain = f"[{n_in}:v]format=rgba"
+            if ov.animation != "none":
+                chain += f",fade=t=in:st={_fmt(start)}:d=0.3:alpha=1"
+            if fade_out:
+                chain += f",fade=t=out:st={_fmt(end - 0.25)}:d=0.25:alpha=1"
+            filters.append(chain + f"[{lbl}]")
+            y_expr = "0"
+            if ov.animation == "slide_up":
+                y_expr = f"'110*pow(max(0,1-(t-{_fmt(start)})/0.5),3)'"
+            enable = f"between(t,{_fmt(start)},{_fmt(end)})"
+            filters.append(f"[{last}][{lbl}]overlay=x=0:y={y_expr}:format=auto:enable='{enable}'[o{k}]")
+        last, n_in = f"o{k}", n_in + 1
+
+    filters.append(f"[{last}]format=yuv420p[vout]")
+    ffmpeg.run(
+        [
+            *args,
+            "-filter_complex", ";".join(filters),
+            "-map", "[vout]",
+            "-t", _fmt(dur),
+            "-r", str(fps),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p",
+            "-an",
+            str(out),
+        ]
+    )
+    return out
+
+
+# --------------------------------------------------------------------------- montaż
+
+
+def _subtitle_track(sb: Storyboard, brand: BrandKit, workdir: Path, total: float) -> Path | None:
+    if not sb.subtitles:
+        return None
+    W, H = sb.size
+    blank = workdir / "sub_blank.png"
+    Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
+    entries: list[tuple[Path, float]] = []
+    t = 0.0
+    for i, cue in enumerate(sorted(sb.subtitles, key=lambda c: c.start)):
+        start, end = max(cue.start, t), min(cue.end, total)
+        if end <= start:
+            continue
+        if start > t:
+            entries.append((blank, start - t))
+        p = workdir / f"sub_{i:03d}.png"
+        text_layer(cue.text, "caption", brand, (W, H), "lower").save(p)
+        entries.append((p, end - start))
+        t = end
+    if t < total:
+        entries.append((blank, total - t))
+    return _write_concat(entries, workdir / "subs.ffconcat")
+
+
+def _logo_layer(logo: Path, size: tuple[int, int], workdir: Path) -> Path:
+    W, H = size
+    sa = safe_area(W, H)
+    img = Image.open(logo).convert("RGBA")
+    target_w = int(W * 0.15)
+    ratio = target_w / img.width
+    img = img.resize((target_w, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+    if img.height > H * 0.08:
+        r = (H * 0.08) / img.height
+        img = img.resize((max(1, int(img.width * r)), max(1, int(img.height * r))), Image.Resampling.LANCZOS)
+    a = img.getchannel("A").point(lambda v: int(v * 0.85))
+    img.putalpha(a)
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    layer.alpha_composite(img, (sa.left, int(sa.top * 0.45)))
+    dest = workdir / "logo_layer.png"
+    layer.save(dest)
+    return dest
+
+
+def render_storyboard(
+    sb: Storyboard,
+    brand: BrandKit,
+    resolve: AssetResolver,
+    out_path: Path,
+    workdir: Path,
+    logo_path: Path | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> RenderResult:
+    ffmpeg.require_ffmpeg()
+    workdir.mkdir(parents=True, exist_ok=True)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = sb.size
+    fps = sb.fps
+    say = progress or (lambda _m: None)
+
+    segments = []
+    for i, sc in enumerate(sb.scenes):
+        say(f"Renderuję scenę {i + 1}/{len(sb.scenes)}")
+        segments.append(render_scene(sc, i, sb, brand, resolve, workdir))
+
+    total = sb.total_duration
+    td = sb.effective_transition
+    args: list[str] = []
+    for seg in segments:
+        args += ["-i", str(seg)]
+    n_in = len(segments)
+    f: list[str] = []
+
+    if len(segments) == 1:
+        f.append("[0:v]null[vx]")
+    elif td == 0:
+        f.append("".join(f"[{i}:v]" for i in range(len(segments))) + f"concat=n={len(segments)}:v=1:a=0[vx]")
+    else:
+        prev = "0:v"
+        offset = 0.0
+        for i in range(1, len(segments)):
+            offset += sb.scenes[i - 1].duration - td
+            lbl = "vx" if i == len(segments) - 1 else f"x{i}"
+            f.append(
+                f"[{prev}][{i}:v]xfade=transition={sb.transition}:duration={_fmt(td)}:offset={_fmt(offset)}[{lbl}]"
+            )
+            prev = lbl
+    last = "vx"
+
+    subs = _subtitle_track(sb, brand, workdir, total)
+    if subs:
+        args += ["-f", "concat", "-safe", "0", "-i", str(subs)]
+        f.append(f"[{n_in}:v]fps={fps},format=rgba[subs]")
+        f.append(f"[{last}][subs]overlay=0:0:format=auto:eof_action=pass[vs]")
+        last, n_in = "vs", n_in + 1
+
+    use_logo = brand.watermark if sb.watermark is None else sb.watermark
+    if use_logo and logo_path and logo_path.exists():
+        layer = _logo_layer(logo_path, (W, H), workdir)
+        args += ["-loop", "1", "-framerate", str(fps), "-t", _fmt(total), "-i", str(layer)]
+        f.append(f"[{last}][{n_in}:v]overlay=0:0:format=auto[vl]")
+        last, n_in = "vl", n_in + 1
+    f.append(f"[{last}]format=yuv420p[vout]")
+
+    # ---- audio
+    say("Miksuję audio")
+    music_lbl = vo_lbl = None
+    if sb.music:
+        m = resolve(sb.music.asset_id)
+        if m.kind not in ("audio", "video"):
+            raise RenderError("Muzyka musi być plikiem audio")
+        args += ["-stream_loop", "-1", "-ss", _fmt(sb.music.start), "-i", str(m.path)]
+        fo = max(0.0, total - 1.6)
+        f.append(
+            f"[{n_in}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:{_fmt(total)},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:d=0.5,afade=t=out:st={_fmt(fo)}:d=1.5,volume={_fmt(sb.music.volume * 0.35)}[mus]"
+        )
+        music_lbl, n_in = "mus", n_in + 1
+    if sb.voiceover:
+        v = resolve(sb.voiceover.asset_id)
+        if v.kind not in ("audio", "video"):
+            raise RenderError("Lektor musi być plikiem audio")
+        args += ["-ss", _fmt(sb.voiceover.start), "-i", str(v.path)]
+        f.append(
+            f"[{n_in}:a]aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=0:{_fmt(total)},"
+            f"asetpts=PTS-STARTPTS,volume={_fmt(sb.voiceover.volume)}[vo]"
+        )
+        vo_lbl, n_in = "vo", n_in + 1
+
+    if music_lbl and vo_lbl:
+        f.append("[vo]asplit=2[vo1][vo2]")
+        f.append("[mus][vo1]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]")
+        f.append("[duck][vo2]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
+    elif music_lbl:
+        f.append("[mus]alimiter=limit=0.95[aout]")
+    elif vo_lbl:
+        f.append("[vo]alimiter=limit=0.95[aout]")
+    else:
+        args += ["-f", "lavfi", "-t", _fmt(total), "-i", "anullsrc=r=48000:cl=stereo"]
+        f.append(f"[{n_in}:a]anull[aout]")
+        n_in += 1
+
+    say("Kodowanie końcowe")
+    ffmpeg.run(
+        [
+            *args,
+            "-filter_complex", ";".join(f),
+            "-map", "[vout]", "-map", "[aout]",
+            "-t", _fmt(total),
+            "-r", str(fps),
+            "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "19",
+            "-maxrate", "14M", "-bufsize", "28M", "-g", str(fps * 2), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(out_path),
+        ]
+    )
+
+    # ---- okładka
+    starts = sb.scene_starts()
+    if sb.cover_time is not None:
+        cover_t = min(max(0.0, sb.cover_time), max(0.0, total - 0.05))
+    else:
+        first = sb.scenes[0]
+        text_in = min((t.start for t in first.texts), default=0.0)
+        cover_t = min(starts[0] + text_in + 0.9, first.duration - 0.1)
+    cover = out_path.with_suffix(".jpg")
+    ffmpeg.extract_frame(out_path, cover_t, cover)
+
+    info = ffmpeg.probe(out_path)
+    if not info.has_video:
+        raise RenderError("Wynikowy plik nie zawiera wideo")
+    return RenderResult(video=out_path, cover=cover, duration=info.duration or total, width=W, height=H)
+
+
+def contact_sheet(video: Path, duration: float, dest: Path, frames: int = 4, width: int = 270) -> Path:
+    """Zestaw kilku klatek obok siebie - podgląd dla agenta i UI."""
+    tmp = dest.parent / (dest.stem + "_frames")
+    tmp.mkdir(parents=True, exist_ok=True)
+    imgs = []
+    for i in range(frames):
+        t = duration * (i + 0.5) / frames
+        p = ffmpeg.extract_frame(video, t, tmp / f"f{i}.jpg", width=width)
+        imgs.append(Image.open(p).convert("RGB"))
+    gap = 8
+    sheet = Image.new("RGB", (sum(i.width for i in imgs) + gap * (len(imgs) - 1), max(i.height for i in imgs)), (20, 20, 20))
+    x = 0
+    for im in imgs:
+        sheet.paste(im, (x, 0))
+        x += im.width + gap
+    sheet.save(dest, quality=85)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return dest

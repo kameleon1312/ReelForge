@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Biblioteka{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Biblioteka materiałów</h1><p>Zdjęcia produktów, klipy, muzyka i logo. Agent ogląda je i dobiera do treści.</p></div>
+</div>
+<form method="post" action="/library/upload" enctype="multipart/form-data" id="upload-form" class="card" style="margin-bottom:18px">
+  <div class="drop" id="drop">
+    {{ icon('upload') }}
+    <div><b>Przeciągnij pliki tutaj</b> albo kliknij, aby wybrać</div>
+    <small>JPG, PNG, WEBP · MP4, MOV · MP3, WAV, M4A - do 1 GB na plik</small>
+    <input type="file" name="files" id="file-input" multiple accept="image/*,video/*,audio/*" hidden>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <input type="text" name="description" placeholder="Wspólny opis (opcjonalnie), np. „sesja produktowa - kolekcja zimowa”" style="flex:1">
+    <span id="upload-status" class="muted"></span>
+  </div>
+</form>
+
+<div class="filters">
+  <a class="chip {{ 'active' if not kind }}" href="/library">Wszystko ({{ items|length if not kind else '…' }})</a>
+  <a class="chip {{ 'active' if kind == 'image' }}" href="/library?kind=image">Zdjęcia</a>
+  <a class="chip {{ 'active' if kind == 'video' }}" href="/library?kind=video">Wideo</a>
+  <a class="chip {{ 'active' if kind == 'audio' }}" href="/library?kind=audio">Muzyka / audio</a>
+</div>
+
+{% if items %}
+<div class="assets">
+  {% for a in items %}
+  <div class="asset">
+    <div class="th" {% if a.kind != 'audio' %}style="background-image:url('{{ thumb(a.id) }}')"{% endif %}>
+      {% if a.kind == 'audio' %}<div class="audio">{{ icon('music') }}</div>{% endif %}
+      <div class="k row" style="gap:4px">
+        <span class="badge">{{ {'image':'Zdjęcie','video':'Wideo','audio':'Audio'}[a.kind] }}</span>
+        {% if a.id == brand.logo_asset_id %}<span class="badge ok">Logo</span>{% endif %}
+      </div>
+    </div>
+    <div class="b">
+      <div class="truncate" title="{{ a.filename }}"><b>{{ a.filename }}</b></div>
+      <small class="muted">{% if a.width %}{{ a.width }}×{{ a.height }}{% endif %}{% if a.duration %} · {{ '%.1f'|format(a.duration) }} s{% endif %} · {{ (a.size_bytes / 1048576)|round(1) }} MB</small>
+      {% if a.kind == 'audio' %}<audio src="{{ a.path|media }}" controls preload="none" style="width:100%;height:30px;margin-top:6px"></audio>{% endif %}
+      <details>
+        <summary>{{ (a.description[:60] ~ ('…' if a.description|length > 60 else '')) if a.description else 'Dodaj opis…' }}</summary>
+        <form method="post" action="/library/{{ a.id }}/edit">
+          <textarea name="description" rows="3" placeholder="Co jest na materiale?">{{ a.description }}</textarea>
+          <input type="text" name="tags" value="{{ a.tags|join(', ') }}" placeholder="tagi, po przecinku" style="margin-top:6px">
+          <button class="btn sm primary" style="margin-top:6px">Zapisz</button>
+        </form>
+        <div class="row" style="margin-top:6px;gap:6px">
+          {% if a.kind == 'image' and a.id != brand.logo_asset_id %}
+          <form method="post" action="/library/{{ a.id }}/logo" class="inline"><button class="btn sm">Ustaw jako logo</button></form>
+          {% endif %}
+          <form method="post" action="/library/{{ a.id }}/delete" class="inline" onsubmit="return confirm('Usunąć plik? Treści, które go używają, nie dadzą się ponownie wyrenderować.')"><button class="btn sm ghost danger">{{ icon('trash') }} Usuń</button></form>
+        </div>
+      </details>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty">{{ icon('image') }}<p>Biblioteka jest pusta. Wgraj zdjęcia produktów, klipy z zaplecza, muzykę i logo.</p></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>RF.library();</script>{% endblock %}

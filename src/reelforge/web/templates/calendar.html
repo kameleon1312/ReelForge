@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf %}
+{% block title %}Kalendarz{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ month_name }}</h1><p>Zaplanowane i opublikowane treści oraz pomysły z planu.</p></div>
+  <div class="row">
+    <a class="btn" href="/calendar?m={{ prev_m }}">←</a>
+    <a class="btn" href="/calendar">Dziś</a>
+    <a class="btn" href="/calendar?m={{ next_m }}">→</a>
+  </div>
+</div>
+<div class="row" style="margin-bottom:12px;font-size:13px">
+  <span class="badge pending_approval">do akceptacji</span><span class="badge scheduled">zaplanowane</span><span class="badge published">opublikowane</span><span class="badge failed">błąd</span><span class="badge idea">pomysł</span>
+</div>
+<div class="cal">
+  {% for d in ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nd'] %}<div class="dh">{{ d }}</div>{% endfor %}
+  {% for week in weeks %}{% for day in week %}
+  <div class="day {{ 'other' if day.month != first.month }} {{ 'today' if day == today }}">
+    <span class="n">{{ day.day }}</span>
+    {% for p in by_day.get(day, []) %}
+      <a class="ev {{ p.status }}" href="/content/{{ p.content_id }}" title="{{ p.content.title if p.content }} - {{ STATUS.get(p.status) }}">
+        {{ pf(p.platform) }}<span class="truncate">{{ p.scheduled_at|local('%H:%M') }} {{ p.content.title if p.content }}</span>
+      </a>
+    {% endfor %}
+    {% for i in ideas_by_day.get(day, []) %}
+      <a class="ev idea" href="/content?kind=idea" title="{{ i.brief }}"><span class="truncate">💡 {{ i.title }}</span></a>
+    {% endfor %}
+  </div>
+  {% endfor %}{% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,12 @@
+services:
+  reelforge:
+    build: .
+    container_name: reelforge
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REELFORGE_DATA_DIR: /data
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data

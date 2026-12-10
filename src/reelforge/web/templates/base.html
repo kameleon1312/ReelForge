@@ -1,0 +1,45 @@
+{% from "_macros.html" import icon %}<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ReelForge{% endblock %} · ReelForge</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23ff3d6e'/><stop offset='1' stop-color='%23ff8a3d'/></linearGradient></defs><rect width='32' height='32' rx='8' fill='url(%23g)'/><path d='M12 9v14l11-7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a href="/" class="logo"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></span>ReelForge</a>
+    <nav class="nav">
+      {% set nav_items = [
+        ('/', 'dashboard', 'home', 'Pulpit'),
+        ('/studio', 'studio', 'spark', 'Studio AI'),
+        ('/content', 'content_list', 'film', 'Treści'),
+        ('/create', 'create', 'bolt', 'Szybki start'),
+        ('/library', 'library', 'image', 'Biblioteka'),
+        ('/calendar', 'calendar', 'cal', 'Kalendarz'),
+        ('/analytics', 'analytics', 'chart', 'Wyniki'),
+      ] %}
+      {% for href, key, ic, label in nav_items %}
+        <a href="{{ href }}" class="{{ 'active' if nav == key or (key == 'content_list' and nav == 'content_detail') else '' }}">{{ icon(ic) }}<span>{{ label }}</span></a>
+      {% endfor %}
+      <div class="sep"></div>
+      <a href="/accounts" class="{{ 'active' if nav == 'accounts' else '' }}">{{ icon('link') }}<span>Konta</span></a>
+      <a href="/brand" class="{{ 'active' if nav == 'brand' else '' }}">{{ icon('brush') }}<span>Marka</span></a>
+      <a href="/settings" class="{{ 'active' if nav == 'settings' else '' }}">{{ icon('gear') }}<span>Ustawienia</span></a>
+    </nav>
+    <div class="side-foot">
+      <span>v{{ version }}</span>
+      {% if auth_enabled %}<form method="post" action="/logout" class="inline"><button class="btn sm ghost" title="Wyloguj">{{ icon('logout') }}</button></form>{% endif %}
+    </div>
+  </aside>
+  <main class="main {% block main_class %}{% endblock %}">
+    {% if flash %}<div class="flash {{ flash.kind }}">{{ icon('check' if flash.kind == 'ok' else 'alert') }}<div>{{ flash.message }}</div></div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script src="/static/app.js?v={{ version }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

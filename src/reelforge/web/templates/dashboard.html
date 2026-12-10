@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf, status, content_media %}
+{% block title %}Pulpit{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Cześć{% if brand.name and brand.name != 'Moja marka' %}, {{ brand.name }}{% endif %} 👋</h1>
+    <p>Twoja fabryka treści: twórz, akceptuj i publikuj na Instagramie, TikToku i Facebooku.</p>
+  </div>
+  <div class="row">
+    <form method="post" action="/settings/autopilot" class="inline">
+      <input type="hidden" name="enabled" value="{{ '0' if autopilot else '1' }}">
+      <button class="btn" title="Autopilot publikuje zaplanowane treści bez akceptacji">
+        <span class="dot {{ 'ok' if autopilot else '' }}"></span> Autopilot: {{ 'włączony' if autopilot else 'wyłączony' }}
+      </button>
+    </form>
+    <a class="btn primary" href="/studio">{{ icon('spark') }} Nowa treść z AI</a>
+  </div>
+</div>
+
+{% if not (setup.brand and setup.assets and setup.accounts and setup.ai) %}
+<div class="card" style="margin-bottom:18px">
+  <div class="card-head"><h2>Pierwsze kroki</h2><small class="muted">5 minut i gotowe</small></div>
+  <div class="steps g2 grid">
+    <a class="step {{ 'done' if setup.ai }}" href="/settings"><span class="n">{{ icon('check') if setup.ai else '1' }}</span><div><b>Klucz AI</b><br><small class="muted">ANTHROPIC_API_KEY w pliku .env</small></div></a>
+    <a class="step {{ 'done' if setup.brand }}" href="/brand"><span class="n">{{ icon('check') if setup.brand else '2' }}</span><div><b>Opisz markę</b><br><small class="muted">oferta, odbiorcy, kolory, logo</small></div></a>
+    <a class="step {{ 'done' if setup.assets }}" href="/library"><span class="n">{{ icon('check') if setup.assets else '3' }}</span><div><b>Wgraj materiały</b><br><small class="muted">zdjęcia, klipy, muzyka</small></div></a>
+    <a class="step {{ 'done' if setup.accounts }}" href="/accounts"><span class="n">{{ icon('check') if setup.accounts else '4' }}</span><div><b>Połącz konta</b><br><small class="muted">Instagram, Facebook, TikTok</small></div></a>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="card stat"><div class="v">{{ stats.content }}</div><div class="l">treści w bibliotece</div></div>
+  <div class="card stat"><div class="v">{{ pending|length }}</div><div class="l">czeka na akceptację</div></div>
+  <div class="card stat"><div class="v">{{ stats.scheduled }}</div><div class="l">zaplanowanych publikacji</div></div>
+  <div class="card stat"><div class="v">{{ stats.published_week }}</div><div class="l">opublikowanych w 7 dni</div></div>
+</div>
+
+<div class="split">
+  <div class="stack">
+    {% if pending %}
+    <div class="card">
+      <div class="card-head">
+        <h2>Do akceptacji</h2>
+        <form method="post" action="/publications/approve-all" class="inline"><button class="btn sm primary">{{ icon('check') }} Zatwierdź wszystkie</button></form>
+      </div>
+      {% for p in pending %}
+      <div class="list-item">
+        {% if p.content and p.content.cover %}<img class="mini-thumb" src="{{ p.content.cover|media }}" alt="">{% endif %}
+        {{ pf(p.platform) }}
+        <div class="grow">
+          <a href="/content/{{ p.content_id }}" class="truncate" style="display:block;font-weight:600">{{ p.content.title if p.content }}</a>
+          <small class="muted">{{ p.account.name if p.account }} · {{ p.scheduled_at|local }}{% if p.created_by == 'agent' %} · zaproponował agent{% endif %}</small>
+        </div>
+        <form method="post" action="/publications/{{ p.id }}/approve" class="inline"><button class="btn sm">{{ icon('check') }} Zatwierdź</button></form>
+        <form method="post" action="/publications/{{ p.id }}/cancel" class="inline"><button class="btn sm ghost" title="Odrzuć">{{ icon('x') }}</button></form>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-head"><h2>Ostatnie treści</h2><a class="link" href="/content">Wszystkie →</a></div>
+      {% if recent %}
+      <div class="tiles">
+        {% for c in recent %}
+        <a class="tile" href="/content/{{ c.id }}">
+          {{ content_media(c, c.kind in ['reel','sales_video','story']) }}
+          <div class="body"><div class="title">{{ c.title }}</div><div class="meta">{{ status(c.status) }}</div></div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">{{ icon('film') }}<p>Nie masz jeszcze treści.</p><a class="btn primary" href="/studio">{{ icon('spark') }} Poproś agenta o pierwszą rolkę</a> <a class="btn" href="/create">{{ icon('bolt') }} Szybki start</a></div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><h2>Najbliższe publikacje</h2><a class="link" href="/calendar">Kalendarz →</a></div>
+      {% for p in upcoming %}
+      <div class="list-item">
+        {{ pf(p.platform) }}
+        <div class="grow">
+          <a href="/content/{{ p.content_id }}" class="truncate" style="display:block;font-weight:600">{{ p.content.title if p.content }}</a>
+          <small class="muted">{{ p.scheduled_at|local }}</small>
+        </div>
+        {{ status(p.status) }}
+      </div>
+      {% else %}
+      <p class="muted">Brak zaplanowanych publikacji.</p>
+      {% endfor %}
+    </div>
+    {% if failed %}
+    <div class="card">
+      <div class="card-head"><h2>Wymaga uwagi</h2></div>
+      {% for p in failed %}
+      <div class="list-item">
+        {{ pf(p.platform) }}
+        <div class="grow">
+          <a href="/content/{{ p.content_id }}" class="truncate" style="display:block;font-weight:600">{{ p.content.title if p.content }}</a>
+          <small style="color:var(--err)">{{ p.last_error[:140] }}</small>
+        </div>
+        <form method="post" action="/publications/{{ p.id }}/now" class="inline"><button class="btn sm" title="Ponów teraz">{{ icon('refresh') }}</button></form>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

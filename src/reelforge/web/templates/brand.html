@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Marka{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Profil marki</h1><p>Na tej podstawie agent pisze, projektuje i montuje. Im konkretniej, tym lepsze treści.</p></div>
+</div>
+<form method="post" action="/brand">
+<div class="split">
+  <div class="stack">
+    <div class="card">
+      <h2>Kim jesteś</h2>
+      <div class="grid g2">
+        <div class="field"><label>Nazwa marki</label><input type="text" name="name" value="{{ brand.name }}" maxlength="120"></div>
+        <div class="field"><label>Nazwa profilu <span class="hint">- na grafikach</span></label><input type="text" name="handle" value="{{ brand.handle }}" placeholder="@twojamarka"></div>
+        <div class="field"><label>Branża / nisza</label><input type="text" name="industry" value="{{ brand.industry }}" placeholder="np. kosmetyki naturalne, e-commerce"></div>
+        <div class="field"><label>Strona www</label><input type="text" name="website" value="{{ brand.website }}" placeholder="https://"></div>
+      </div>
+      <div class="field"><label>Oferta <span class="hint">- produkty/usługi, ceny, wyróżniki, aktualne promocje</span></label><textarea name="offer" rows="5" maxlength="3000">{{ brand.offer }}</textarea></div>
+      <div class="field"><label>Odbiorcy <span class="hint">- kim są, czego chcą, co ich boli, jakie mają obiekcje</span></label><textarea name="audience" rows="4" maxlength="2000">{{ brand.audience }}</textarea></div>
+    </div>
+    <div class="card">
+      <h2>Komunikacja</h2>
+      <div class="grid g2">
+        <div class="field"><label>Ton</label><input type="text" name="tone" value="{{ brand.tone }}"></div>
+        <div class="field"><label>Język treści</label><select name="language">{% for code, name in [('pl','polski'),('en','angielski'),('de','niemiecki'),('uk','ukraiński'),('cs','czeski')] %}<option value="{{ code }}" {{ 'selected' if brand.language == code }}>{{ name }}</option>{% endfor %}</select></div>
+        <div class="field"><label>Domyślne CTA</label><input type="text" name="cta_default" value="{{ brand.cta_default }}"></div>
+        <div class="field"><label>Stałe hashtagi</label><input type="text" name="hashtags_core" value="{{ brand.hashtags_core|join(' ') }}" placeholder="#twojamarka #nisza"></div>
+      </div>
+      <div class="field"><label>Zakazane słowa / sformułowania</label><input type="text" name="banned_words" value="{{ brand.banned_words|join(', ') }}"></div>
+      <div class="field"><label>Dodatkowe wytyczne</label><textarea name="notes" rows="3" maxlength="3000" placeholder="np. zawsze pokazujemy produkt w pierwszej scenie, nie używamy słowa 'tani'">{{ brand.notes }}</textarea></div>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h2>Wygląd</h2>
+      {% for key, label in [('primary_color','Kolor główny'),('secondary_color','Kolor dodatkowy'),('accent_color','Akcent (ceny, etykiety)'),('dark_color','Tło ciemne'),('text_color','Tekst')] %}
+      <div class="field row between"><label style="margin:0">{{ label }}</label>
+        <div class="row" style="gap:6px"><input type="color" value="{{ brand[key] }}" data-sync="{{ key }}"><input type="text" name="{{ key }}" value="{{ brand[key] }}" style="width:100px" pattern="#?[0-9a-fA-F]{6}"></div>
+      </div>
+      {% endfor %}
+      <hr>
+      <div class="field"><label>Logo</label>
+        <select name="logo_asset_id">
+          <option value="">Brak</option>
+          {% for a in logos %}<option value="{{ a.id }}" {{ 'selected' if a.id == brand.logo_asset_id }}>{{ a.filename }}</option>{% endfor %}
+        </select>
+        <small class="muted">Najlepiej PNG z przezroczystym tłem. Możesz też kliknąć „Ustaw jako logo” w Bibliotece.</small>
+      </div>
+      <label class="check"><input type="checkbox" name="watermark" value="1" {{ 'checked' if brand.watermark }}> Znak wodny z logo na wideo i grafikach</label>
+    </div>
+    <button class="btn primary lg" style="width:100%">{{ icon('check') }} Zapisz profil</button>
+  </div>
+</div>
+</form>
+{% endblock %}
+{% block scripts %}<script>RF.brand();</script>{% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf %}
+{% block title %}Wyniki{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Wyniki</h1><p>Statystyki opublikowanych treści - odświeżane automatycznie (częściej w pierwszych 48 h).</p></div>
+  <div class="row">
+    {% for d in [7, 30, 90] %}<a class="chip {{ 'active' if days == d }}" href="/analytics?days={{ d }}">{{ d }} dni</a>{% endfor %}
+    <form method="post" action="/analytics/refresh" class="inline"><button class="btn">{{ icon('refresh') }} Odśwież teraz</button></form>
+    <a class="btn primary" href="/studio" onclick="sessionStorage.setItem('rf_prompt','Przeanalizuj wyniki z ostatnich {{ days }} dni: co działa najlepiej (format, haczyki, platformy, godziny), co słabo i co konkretnie zmienić. Zaproponuj 5 kolejnych treści.')">{{ icon('spark') }} Analiza AI</a>
+  </div>
+</div>
+<div class="grid g3" style="margin-bottom:18px">
+  {% for pl in ['instagram', 'tiktok', 'facebook'] %}
+  {% set t = totals.get(pl, {'posts': 0, 'views': 0, 'eng': 0}) %}
+  <div class="card stat">
+    <div class="row">{{ pf(pl) }}<b>{{ PLATFORM[pl] }}</b><small class="muted right">{{ t.posts }} publikacji</small></div>
+    <div class="v" style="margin-top:8px">{{ t.views|num }}</div><div class="l">wyświetleń / zasięgu · {{ t.eng|num }} interakcji{% if t.views %} · ER {{ '%.1f'|format(t.eng / t.views * 100) }}%{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>
+<div class="card">
+  {% if rows %}
+  <table>
+    <thead><tr><th>Treść</th><th>Platforma</th><th>Data</th><th class="num">Wyśw./zasięg</th><th></th><th class="num">Polubienia</th><th class="num">Komentarze</th><th class="num">Udostęp.</th><th class="num">Zapisy</th><th class="num">ER</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="/content/{{ r.p.content_id }}" class="row" style="gap:10px;flex-wrap:nowrap">{% if r.c and r.c.cover %}<img class="mini-thumb" src="{{ r.c.cover|media }}" alt="">{% endif %}<span class="truncate" style="max-width:260px;font-weight:600">{{ r.c.title if r.c }}</span></a></td>
+        <td>{{ pf(r.p.platform) }}</td>
+        <td><small>{{ r.p.published_at|local('%d.%m %H:%M') }}</small></td>
+        <td class="num"><b>{{ r.views|num }}</b></td>
+        <td style="width:110px"><div class="bar"><i style="width:{{ (r.views / max_views * 100)|round }}%"></i></div></td>
+        <td class="num">{{ r.m.get('likes')|num }}</td>
+        <td class="num">{{ r.m.get('comments')|num }}</td>
+        <td class="num">{{ r.m.get('shares')|num }}</td>
+        <td class="num">{{ r.m.get('saved')|num }}</td>
+        <td class="num">{{ '%.1f%%'|format(r.rate) if r.rate is not none else '–' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">{{ icon('chart') }}<p>Brak opublikowanych treści w tym okresie.</p></div>
+  {% endif %}
+</div>
+{% endblock %}

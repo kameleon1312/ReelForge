@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Szybki start{% endblock %}
+{% macro picker(name, items, multiple=True) -%}
+  {% if items %}
+  <div class="pick" data-order>
+    {% for a in items %}
+    <label title="{{ a.filename }}{% if a.description %} - {{ a.description }}{% endif %}">
+      <input type="{{ 'checkbox' if multiple else 'radio' }}" name="{{ name }}" value="{{ a.id }}">
+      <div class="im" style="background-image:url('{{ thumb(a.id) }}')"></div>
+      <span class="ord"></span>
+    </label>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted">Brak materiałów - <a class="link" href="/library">wgraj zdjęcia lub klipy</a> (bez nich użyte zostaną tła w kolorach marki).</p>{% endif %}
+{%- endmacro %}
+{% macro music(items) -%}
+  <select name="music"><option value="">Bez muzyki</option>{% for a in items %}<option value="{{ a.id }}">{{ a.filename }}{% if a.duration %} ({{ '%.0f'|format(a.duration) }} s){% endif %}</option>{% endfor %}</select>
+{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Szybki start</h1><p>Gotowe szablony - wypełnij formularz, a ReelForge zmontuje treść w kolorach Twojej marki. Bez AI.</p></div>
+  <a class="btn primary" href="/studio">{{ icon('spark') }} Wolę opisać to agentowi</a>
+</div>
+
+<div class="tabs" data-tabs>
+  <button type="button" class="active" data-tab="sales">🎬 Film sprzedażowy</button>
+  <button type="button" data-tab="reel">📸 Rolka ze zdjęć</button>
+  <button type="button" data-tab="carousel">📚 Karuzela z poradami</button>
+</div>
+
+<div class="tab-panel active" id="sales">
+  <form method="post" action="/create/sales" class="card">
+    <div class="grid g2">
+      <div>
+        <div class="field"><label>Produkt / usługa *</label><input type="text" name="product" required maxlength="70" placeholder="np. Krem regenerujący Aloe+"></div>
+        <div class="field"><label>Haczyk <span class="hint">- pierwsze 2 sekundy, max ~8 słów</span></label><input type="text" name="hook" maxlength="90" placeholder="np. Sucha skóra po zimie? Mamy na to sposób"></div>
+        <div class="field"><label>Korzyści <span class="hint">- co klient zyska (nie cechy)</span></label>
+          {% for i in range(1, 5) %}<input type="text" name="benefit{{ i }}" maxlength="110" placeholder="Korzyść {{ i }}{{ ' (opcjonalnie)' if i > 2 }}" style="margin-bottom:6px">{% endfor %}
+        </div>
+        <div class="field"><label>Dowód społeczny <span class="hint">- opcjonalnie: opinia, liczba klientów</span></label><input type="text" name="proof" maxlength="140" placeholder="np. „Po tygodniu skóra jak nowa” - Ania, klientka"></div>
+        <div class="grid g3">
+          <div class="field"><label>Cena</label><input type="text" name="price" placeholder="129 zł"></div>
+          <div class="field"><label>Stara cena</label><input type="text" name="old_price" placeholder="199 zł"></div>
+          <div class="field"><label>CTA</label><input type="text" name="cta" value="{{ brand.cta_default }}"></div>
+        </div>
+      </div>
+      <div>
+        <div class="field"><label>Zdjęcia / klipy <span class="hint">- w kolejności klikania</span></label>{{ picker('images', images) }}</div>
+        <div class="field"><label>Muzyka</label>{{ music(audio) }}</div>
+        <div class="field"><label>Opis publikacji <span class="hint">- opcjonalnie</span></label><textarea name="caption" rows="4" data-count="2200"></textarea></div>
+      </div>
+    </div>
+    <button class="btn primary lg">{{ icon('film') }} Utwórz film</button>
+  </form>
+</div>
+
+<div class="tab-panel" id="reel">
+  <form method="post" action="/create/reel" class="card">
+    <div class="grid g2">
+      <div>
+        <div class="field"><label>Zdjęcia / klipy * <span class="hint">- w kolejności klikania</span></label>{{ picker('images', images) }}</div>
+        <div class="field"><label>Muzyka</label>{{ music(audio) }}</div>
+        <div class="field"><label>Czas na zdjęcie (s)</label><input type="number" name="seconds" value="2.2" min="1.2" max="6" step="0.1"></div>
+      </div>
+      <div>
+        <div class="field"><label>Tytuł roboczy</label><input type="text" name="title" placeholder="np. Nowa kolekcja - zapowiedź"></div>
+        <div class="field"><label>Haczyk na pierwszym ujęciu</label><input type="text" name="hook" maxlength="90" placeholder="np. 3 stylizacje na sylwestra"></div>
+        <div class="field"><label>Teksty na kolejnych ujęciach <span class="hint">- jedna linia = jedno ujęcie</span></label><textarea name="lines" rows="5" placeholder="Look 1: klasyka w czerni&#10;Look 2: złote akcenty&#10;Look 3: total white"></textarea></div>
+        <div class="field"><label>CTA na końcu <span class="hint">- puste = bez planszy końcowej</span></label><input type="text" name="cta" value="{{ brand.cta_default }}"></div>
+      </div>
+    </div>
+    <button class="btn primary lg">{{ icon('film') }} Utwórz rolkę</button>
+  </form>
+</div>
+
+<div class="tab-panel" id="carousel">
+  <form method="post" action="/create/carousel" class="card">
+    <div class="grid g2">
+      <div>
+        <div class="field"><label>Tytuł (okładka) *</label><input type="text" name="title" required maxlength="120" placeholder="np. 5 błędów, które kosztują Cię klientów"></div>
+        <div class="field"><label>Porady * <span class="hint">- jedna linia = jeden slajd; „Nagłówek: rozwinięcie”</span></label>
+          <textarea name="tips" rows="8" required placeholder="Brak haczyka: Pierwsze 2 sekundy decydują, czy ktoś zostanie.&#10;Za długie ujęcia: Tnij co 1,5-3 sekundy.&#10;Brak CTA: Powiedz wprost, co ma zrobić widz."></textarea></div>
+        <div class="grid g2">
+          <div class="field"><label>CTA</label><input type="text" name="cta" value="Zapisz na później"></div>
+          <div class="field"><label>Motyw</label><select name="theme"><option value="dark">Ciemny</option><option value="light">Jasny</option><option value="brand">Kolor marki</option></select></div>
+        </div>
+      </div>
+      <div><div class="field"><label>Zdjęcie na okładkę <span class="hint">- opcjonalnie</span></label>{{ picker('cover', images|selectattr('kind', 'equalto', 'image')|list, multiple=False) }}</div></div>
+    </div>
+    <button class="btn primary lg">{{ icon('image') }} Utwórz karuzelę</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Ustawienia{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Ustawienia i diagnostyka</h1><p>Konfiguracja pochodzi z pliku <code>.env</code> (zmiany wymagają restartu).</p></div></div>
+<div class="split">
+  <div class="card">
+    <h2>Stan systemu</h2>
+    {% for name, ok, hint in checks %}
+    <div class="list-item">
+      <span class="dot {{ 'ok' if ok else 'warn' }}"></span>
+      <div class="grow"><b>{{ name }}</b><br><small class="muted">{{ hint }}</small></div>
+      <span class="badge {{ 'ok' if ok else 'warn' }}">{{ 'OK' if ok else 'Brak' }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="stack">
+    <div class="card">
+      <h2>Autopilot</h2>
+      <p class="muted">Gdy włączony, publikacje zaplanowane przez agenta wychodzą automatycznie, bez akceptacji. Domyślnie wyłączony - polecamy zacząć od akceptowania każdej publikacji.</p>
+      <form method="post" action="/settings/autopilot">
+        <input type="hidden" name="enabled" value="{{ '0' if autopilot else '1' }}">
+        <button class="btn {{ '' if autopilot else 'primary' }}"><span class="dot {{ 'ok' if autopilot else '' }}"></span> {{ 'Wyłącz autopilota' if autopilot else 'Włącz autopilota' }}</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Model AI</h2>
+      <p class="muted" style="margin:0">Model: <code>{{ settings.ai_model }}</code> · wysiłek: <code>{{ settings.ai_effort }}</code><br>Strefa czasowa: <code>{{ settings.timezone }}</code><br>TikTok domyślnie: <code>{{ settings.tiktok_post_mode }}</code><br>Graph API: <code>{{ settings.meta_graph_version }}</code></p>
+    </div>
+  </div>
+</div>
+{% endblock %}

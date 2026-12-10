@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Studio AI{% endblock %}
+{% block content %}
+<div class="studio" id="studio" data-session="{{ current.id if current else '' }}" data-run="{{ active_run }}">
+  <div class="sessions">
+    <form method="post" action="/studio/new"><button class="btn primary" style="width:100%;margin-bottom:8px">{{ icon('plus') }} Nowa rozmowa</button></form>
+    {% for s in sessions %}
+      <a href="/studio?s={{ s.id }}" class="truncate {{ 'active' if current and s.id == current.id }}" title="{{ s.title }}">{{ s.title }}</a>
+    {% else %}
+      <small class="muted" style="padding:8px">Brak rozmów</small>
+    {% endfor %}
+    {% if current %}
+    <form method="post" action="/studio/{{ current.id }}/delete" style="margin-top:auto" onsubmit="return confirm('Usunąć tę rozmowę?')"><button class="btn sm ghost danger" style="width:100%">{{ icon('trash') }} Usuń rozmowę</button></form>
+    {% endif %}
+  </div>
+
+  <div class="chat">
+    {% if not ai_ready %}
+    <div class="banner" style="margin:14px 14px 0">{{ icon('alert') }} Brak klucza <code>ANTHROPIC_API_KEY</code> w pliku <code>.env</code> - agent nie odpowie. Szybkie tworzenie i publikacja działają bez niego.</div>
+    {% endif %}
+    <div class="chat-log" id="log">
+      {% if not transcript %}
+      <div class="welcome" id="welcome">
+        <div class="logo-mark"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/></svg></div>
+        <h1>Co dziś tworzymy?</h1>
+        <p class="muted">Opisz cel - agent zaprojektuje, zmontuje i przygotuje publikację. Wszystko trafia do akceptacji, zanim wyjdzie na Twoje konta.</p>
+        <div class="suggestions">
+          <button data-prompt="Zrób rolkę sprzedażową naszego najważniejszego produktu z użyciem zdjęć z biblioteki. Mocny haczyk, korzyści, cena i CTA. Przygotuj opisy na IG, TikTok i FB.">🎬 Rolka sprzedażowa produktu</button>
+          <button data-prompt="Zaplanuj treści na najbliższy tydzień: 3 rolki, 2 karuzele i 2 relacje. Zapisz plan, a potem wyprodukuj pierwszą rolkę.">🗓️ Plan treści na tydzień</button>
+          <button data-prompt="Stwórz karuzelę edukacyjną (6-7 slajdów) z praktycznymi poradami dla naszych klientów, z mocną okładką i CTA na końcu.">📚 Karuzela z poradami</button>
+          <button data-prompt="Przeanalizuj wyniki z ostatnich 30 dni i zaproponuj, co robić więcej, a czego mniej. Potem przygotuj jedną treść w najlepiej działającym formacie.">📈 Analiza wyników + nowa treść</button>
+          <button data-prompt="Mam promocję -30% do niedzieli. Przygotuj krótki film sprzedażowy, post z ofertą i relację z odliczaniem. Zaplanuj publikacje na jutro na 18:00.">🔥 Kampania promocyjna</button>
+          <button data-prompt="Zadaj mi pytania o moją markę i uzupełnij profil marki, żebyś lepiej tworzył treści.">✍️ Uzupełnij profil marki</button>
+        </div>
+      </div>
+      {% endif %}
+      {% for m in transcript %}
+        {% if m.role == 'user' %}<div class="msg user">{{ m.text }}</div>
+        {% elif m.role == 'assistant' %}<div class="msg assistant" data-md>{{ m.text }}</div>
+        {% elif m.role == 'tool' %}
+          <div class="tool {{ 'err' if m.error }}">{% if m.error %}{{ icon('alert') }}{% else %}<span class="ok-ic">{{ icon('check') }}</span>{% endif %}{{ m.text }}{% if m.error and m.detail %} - <span title="{{ m.detail }}">błąd, agent poprawia</span>{% endif %}</div>
+          {% if m.content_id %}<div class="content-card" data-card="{{ m.content_id }}"></div>{% endif %}
+        {% else %}<div class="msg system">{{ m.text }}</div>{% endif %}
+      {% endfor %}
+    </div>
+    <form class="composer" id="composer">
+      <textarea id="input" placeholder="Np. „Zrób rolkę o nowej kolekcji z 5 zdjęć, energicznie, z ceną 149 zł i opublikuj w piątek o 19:00”" rows="2" {{ 'disabled' if not ai_ready }}></textarea>
+      <button class="btn primary lg" id="send" type="submit" {{ 'disabled' if not ai_ready }}>{{ icon('send') }}</button>
+      <button class="btn lg" id="stop" type="button" hidden title="Zatrzymaj">{{ icon('stop') }}</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>RF.studio();</script>{% endblock %}

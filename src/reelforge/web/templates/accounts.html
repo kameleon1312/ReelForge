@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pf %}
+{% block title %}Konta{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Połączone konta</h1><p>Instagram i Facebook łączysz jednym logowaniem Meta. TikTok osobno.</p></div>
+</div>
+
+<div class="grid g2" style="margin-bottom:18px">
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">{{ pf('instagram') }}{{ pf('facebook') }}<h2 style="margin:0">Instagram + Facebook</h2></div>
+    <p class="muted">Wymaga konta Instagram firmowego lub twórcy połączonego ze stroną na Facebooku.</p>
+    {% if meta_ready %}
+      <a class="btn primary" href="/connect/meta">{{ icon('link') }} Połącz przez Meta</a>
+    {% else %}
+      <div class="banner">Uzupełnij <code>META_APP_ID</code> i <code>META_APP_SECRET</code> w <code>.env</code> i uruchom ponownie. Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
+    {% endif %}
+    <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Adres przekierowania OAuth</summary>
+      <p style="margin-top:8px">Dodaj w Meta App → Facebook Login → Valid OAuth Redirect URIs:</p><code class="copy" data-copy>{{ meta_redirect }}</code></details>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">{{ pf('tiktok') }}<h2 style="margin:0">TikTok</h2></div>
+    <p class="muted">Tryb „szkic” wysyła wideo do skrzynki w aplikacji TikTok. „Bezpośrednio” publikuje od razu (wymaga audytu aplikacji przez TikTok).</p>
+    {% if tiktok_ready %}
+      <a class="btn primary" href="/connect/tiktok">{{ icon('link') }} Połącz TikTok</a>
+    {% else %}
+      <div class="banner">Uzupełnij <code>TIKTOK_CLIENT_KEY</code> i <code>TIKTOK_CLIENT_SECRET</code> w <code>.env</code>. Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
+    {% endif %}
+    <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Adres przekierowania OAuth</summary>
+      <p style="margin-top:8px">Dodaj w TikTok Developer Portal → Login Kit → Redirect URI:</p><code class="copy" data-copy>{{ tiktok_redirect }}</code></details>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Twoje konta</h2></div>
+  {% if accounts %}
+  <table>
+    <thead><tr><th>Konto</th><th>Status</th><th>Token</th><th></th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td><div class="row">{{ pf(a.platform) }}{% if a.meta.get('picture') %}<img src="{{ a.meta.picture }}" alt="" style="width:28px;height:28px;border-radius:50%" referrerpolicy="no-referrer">{% endif %}<div><b>{{ a.name }}</b>{% if a.username and a.username != a.name %}<br><small class="muted">@{{ a.username }}</small>{% endif %}</div></div></td>
+        <td>
+          {% if health[a.id].ok %}<span class="badge ok">Aktywne</span>{% else %}<span class="badge err">Problem</span><br><small style="color:var(--err)">{{ health[a.id].issues|join('; ') }}</small>{% endif %}
+          {% if a.platform == 'tiktok' %}
+          <form method="post" action="/accounts/{{ a.id }}/mode" class="row" style="margin-top:6px;gap:6px">
+            <select name="mode" onchange="this.form.submit()" style="width:auto;padding:4px 8px;font-size:13px">
+              <option value="inbox" {{ 'selected' if a.meta.get('post_mode', 'inbox') == 'inbox' }}>Szkic w aplikacji TikTok</option>
+              <option value="direct" {{ 'selected' if a.meta.get('post_mode') == 'direct' }}>Publikacja bezpośrednia</option>
+            </select>
+          </form>
+          {% endif %}
+        </td>
+        <td><small class="muted">{% if a.platform == 'tiktok' %}odświeżany automatycznie{% if a.refresh_expires_at %}, ważny do {{ a.refresh_expires_at|local('%d.%m.%Y') }}{% endif %}{% else %}token strony (bezterminowy){% endif %}</small></td>
+        <td class="num">
+          <form method="post" action="/accounts/{{ a.id }}/test" class="inline"><button class="btn sm">{{ icon('refresh') }} Testuj</button></form>
+          <form method="post" action="/accounts/{{ a.id }}/delete" class="inline" onsubmit="return confirm('Odłączyć konto? Zaplanowane publikacje na nim zostaną usunięte.')"><button class="btn sm ghost danger">{{ icon('trash') }}</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">{{ icon('link') }}<p>Brak połączonych kont.</p></div>
+  {% endif %}
+</div>
+{% if not public_url %}
+<div class="banner" style="margin-top:18px">{{ icon('alert') }} Brak <code>REELFORGE_PUBLIC_BASE_URL</code>. Wideo (rolki) opublikujesz bez niego, ale Instagram i TikTok pobierają <b>zdjęcia i karuzele</b> z publicznego adresu HTTPS. Logowanie OAuth również wymaga adresu zarejestrowanego w aplikacjach Meta/TikTok.</div>
+{% endif %}
+{% endblock %}
