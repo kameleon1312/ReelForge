@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reelforge"
-version = "3.0.0"
+version = "3.1.0"
 description = "Agent AI do produkcji i publikacji rolek, postów i filmów sprzedażowych na Instagram, TikTok i Facebook."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,6 +27,7 @@ dependencies = [
   "numpy>=1.26",
   "edge-tts>=6.1",
   "imageio-ffmpeg>=0.5",
+  "truststore>=0.9",
   "tzdata; sys_platform == 'win32'",
 ]
 

@@ -177,6 +177,15 @@ def _browser_fallback(url: str) -> None:
 
 
 def main() -> None:
+    if "--mcp" in sys.argv:  # serwer MCP dla Claude Code (stdio) - bez okna
+        from .mcp_server import main as mcp_main
+
+        mcp_main()
+        return
+    if "--selftest" in sys.argv:  # autotest zainstalowanej aplikacji (instalator/budowanie, diagnostyka)
+        from .selftest import run
+
+        sys.exit(run(sys.argv[sys.argv.index("--selftest") + 1:]))
     home = data_home()
     _prepare_env(home)
     _logging(home)

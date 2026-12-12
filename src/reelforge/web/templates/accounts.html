@@ -13,7 +13,7 @@
     {% if meta_ready %}
       <a class="btn primary" href="/connect/meta">{{ icon('link') }} Połącz przez Meta</a>
     {% else %}
-      <div class="banner">Uzupełnij <code>META_APP_ID</code> i <code>META_APP_SECRET</code> w <code>.env</code> i uruchom ponownie. Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
+      <div class="banner">Wpisz <b>Meta App ID</b> i <b>App Secret</b> w <a href="/settings#config">Ustawieniach</a> (bez restartu). Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
     {% endif %}
     <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Adres przekierowania OAuth</summary>
       <p style="margin-top:8px">Dodaj w Meta App → Facebook Login → Valid OAuth Redirect URIs:</p><code class="copy" data-copy>{{ meta_redirect }}</code></details>
@@ -24,7 +24,7 @@
     {% if tiktok_ready %}
       <a class="btn primary" href="/connect/tiktok">{{ icon('link') }} Połącz TikTok</a>
     {% else %}
-      <div class="banner">Uzupełnij <code>TIKTOK_CLIENT_KEY</code> i <code>TIKTOK_CLIENT_SECRET</code> w <code>.env</code>. Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
+      <div class="banner">Wpisz <b>TikTok Client Key</b> i <b>Client Secret</b> w <a href="/settings#config">Ustawieniach</a> (bez restartu). Instrukcja: <code>docs/KONFIGURACJA.md</code>.</div>
     {% endif %}
     <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Adres przekierowania OAuth</summary>
       <p style="margin-top:8px">Dodaj w TikTok Developer Portal → Login Kit → Redirect URI:</p><code class="copy" data-copy>{{ tiktok_redirect }}</code></details>

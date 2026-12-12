@@ -14,7 +14,7 @@
         <span class="dot {{ 'ok' if autopilot else '' }}"></span> Autopilot: {{ 'włączony' if autopilot else 'wyłączony' }}
       </button>
     </form>
-    <a class="btn primary" href="/studio">{{ icon('spark') }} Nowa treść z AI</a>
+    {% if offline %}<a class="btn primary" href="/director">{{ icon('film') }} Nowy montaż</a>{% else %}<a class="btn primary" href="/studio">{{ icon('spark') }} Nowa treść z AI</a>{% endif %}
   </div>
 </div>
 
@@ -22,7 +22,7 @@
 <div class="card" style="margin-bottom:18px">
   <div class="card-head"><h2>Pierwsze kroki</h2><small class="muted">5 minut i gotowe</small></div>
   <div class="steps g2 grid">
-    <a class="step {{ 'done' if setup.ai }}" href="/settings"><span class="n">{{ icon('check') if setup.ai else '1' }}</span><div><b>Klucz AI</b><br><small class="muted">ANTHROPIC_API_KEY w pliku .env</small></div></a>
+    <a class="step {{ 'done' if setup.ai }}" href="{{ '/studio' if offline else '/settings#config' }}"><span class="n">{{ icon('check') if setup.ai else '1' }}</span><div><b>{{ 'Podłącz Claude Code' if offline else 'Klucz AI' }}</b><br><small class="muted">{{ 'agent bez klucza API - jedno kliknięcie' if offline else 'wklej klucz API Claude w Ustawieniach' }}</small></div></a>
     <a class="step {{ 'done' if setup.brand }}" href="/brand"><span class="n">{{ icon('check') if setup.brand else '2' }}</span><div><b>Opisz markę</b><br><small class="muted">oferta, odbiorcy, kolory, logo</small></div></a>
     <a class="step {{ 'done' if setup.assets }}" href="/library"><span class="n">{{ icon('check') if setup.assets else '3' }}</span><div><b>Wgraj materiały</b><br><small class="muted">zdjęcia, klipy, muzyka</small></div></a>
     <a class="step {{ 'done' if setup.accounts }}" href="/accounts"><span class="n">{{ icon('check') if setup.accounts else '4' }}</span><div><b>Połącz konta</b><br><small class="muted">Instagram, Facebook, TikTok</small></div></a>
@@ -72,7 +72,7 @@
         {% endfor %}
       </div>
       {% else %}
-      <div class="empty">{{ icon('film') }}<p>Nie masz jeszcze treści.</p><a class="btn primary" href="/studio">{{ icon('spark') }} Poproś agenta o pierwszą rolkę</a> <a class="btn" href="/create">{{ icon('bolt') }} Szybki start</a></div>
+      <div class="empty">{{ icon('film') }}<p>Nie masz jeszcze treści.</p>{% if offline %}<a class="btn primary" href="/director">{{ icon('film') }} Zmontuj pierwszą rolkę</a> <a class="btn" href="/studio">{{ icon('spark') }} Z Claude Code</a>{% else %}<a class="btn primary" href="/studio">{{ icon('spark') }} Poproś agenta o pierwszą rolkę</a>{% endif %} <a class="btn" href="/create">{{ icon('bolt') }} Szybki start</a></div>
       {% endif %}
     </div>
   </div>

@@ -17,7 +17,7 @@
 
   <div class="chat">
     {% if not ai_ready %}
-    <div class="banner" style="margin:14px 14px 0">{{ icon('alert') }} Brak klucza <code>ANTHROPIC_API_KEY</code> w pliku <code>.env</code> - agent nie odpowie. Szybkie tworzenie i publikacja działają bez niego.</div>
+    <div class="banner" style="margin:14px 14px 0">{{ icon('alert') }} Brak klucza API Claude - wklej go w <a href="/settings#config">Ustawieniach</a>, inaczej agent nie odpowie. Szybkie tworzenie i publikacja działają bez niego.</div>
     {% endif %}
     <div class="chat-log" id="log">
       {% if not transcript %}

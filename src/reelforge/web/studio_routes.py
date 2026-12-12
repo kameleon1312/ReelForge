@@ -116,7 +116,7 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[
                     "transitions": list(TRANSITION_LABELS.items()), "fits": list(FIT_LABELS.items()),
                     "effects": list(EFFECT_LABELS.items()), "ramps": list(RAMP_LABELS.items()),
                     "looks": list(LOOK_LABELS.items()), "subStyles": list(SUB_STYLE_LABELS.items()),
-                    "voices": voice.VOICES, "defaultVoice": get_settings().tts_voice,
+                    "voices": voice.voice_options(), "defaultVoice": get_settings().tts_voice,
                     "formats": list(FORMATS),
                 },
                 "features": {"speech": speech.available(), "tts": voice.available(), "ffmpeg": ffmpeg.available()},

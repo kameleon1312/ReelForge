@@ -135,8 +135,10 @@
       <div class="tab-panel active" id="cap-edit">
         <form method="post" action="/content/{{ c.id }}/captions">
           <div class="field"><label>Tytuł roboczy</label><input type="text" name="title" value="{{ c.title }}"></div>
-          <div class="field"><label>Opis domyślny <span class="hint">- dla wszystkich platform</span></label>
-            <textarea name="default" data-count="2200" rows="5">{{ c.captions.get('default', '') }}</textarea></div>
+          <div class="field"><label>Opis domyślny <span class="hint">- dla wszystkich platform</span>
+              <button type="button" class="btn sm ghost" id="cap-suggest" data-cid="{{ c.id }}" style="float:right;margin-top:-4px">{{ icon('spark') }} Napisz opis</button></label>
+            <textarea name="default" id="cap-default" data-count="2200" rows="5">{{ c.captions.get('default', '') }}</textarea>
+            <small class="muted" id="cap-suggest-hint" hidden>Wbudowany copywriter (offline) - kliknij ponownie, aby dostać inną wersję. Sprawdź i popraw przed zapisem.</small></div>
           <details {{ 'open' if c.captions.get('instagram') or c.captions.get('tiktok') or c.captions.get('facebook') }}>
             <summary class="muted" style="cursor:pointer;margin-bottom:10px">Osobne opisy dla platform</summary>
             <div class="field"><label>{{ pf('instagram') }} Instagram</label><textarea name="instagram" data-count="2200" rows="4">{{ c.captions.get('instagram', '') }}</textarea></div>
@@ -169,4 +171,18 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script>RF.contentDetail();</script>{% endblock %}
+{% block scripts %}<script>RF.contentDetail();</script><script>
+(function () {
+  var b = document.getElementById('cap-suggest');
+  if (!b) return;
+  b.addEventListener('click', function () {
+    var ta = document.getElementById('cap-default');
+    if (ta.value.trim() && !ta.dataset.generated && !window.confirm('Zastąpić obecny opis propozycją?')) return;
+    b.disabled = true;
+    fetch('/api/content/' + b.dataset.cid + '/caption-suggest', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.caption) { ta.value = d.caption; ta.dataset.generated = '1'; ta.dispatchEvent(new Event('input')); document.getElementById('cap-suggest-hint').hidden = false; }
+    }).finally(function () { b.disabled = false; });
+  });
+})();
+</script>
+{% endblock %}

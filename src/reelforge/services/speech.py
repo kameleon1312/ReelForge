@@ -51,20 +51,71 @@ def cached_words(asset_id: str) -> list[Word] | None:
         return None
 
 
+def bundled_models() -> dict[str, Path]:
+    """Modele mowy dołączone do instalatora (działają offline od pierwszego uruchomienia)."""
+    import sys
+
+    from ..config import PROJECT_DIR
+
+    roots = [Path(getattr(sys, "_MEIPASS", "")) / "models", Path(sys.executable).parent / "models",
+             PROJECT_DIR / "packaging" / "vendor" / "models"]
+    found: dict[str, Path] = {}
+    for root in roots:
+        if root.is_dir():
+            for d in root.glob("faster-whisper-*"):
+                if (d / "model.bin").exists():
+                    found.setdefault(d.name.removeprefix("faster-whisper-"), d)
+    return found
+
+
+def downloaded_models() -> list[str]:
+    root = get_settings().data_dir / "models"
+    return sorted({p.name.split("--")[-1].removeprefix("faster-whisper-") for p in root.glob("models--*faster-whisper-*")
+                   if any(p.glob("snapshots/*/model.bin"))}) if root.exists() else []
+
+
+def model_status() -> dict[str, Any]:
+    st = get_settings()
+    bundled, down = bundled_models(), downloaded_models()
+    name = st.whisper_model
+    return {"selected": name, "bundled": sorted(bundled), "downloaded": down,
+            "offline_ready": name in bundled or name in down or bool(bundled)}
+
+
 def _model(progress: Callable[[str], None]) -> Any:
     if not available():
         raise SpeechError("Rozpoznawanie mowy wymaga pakietu faster-whisper (pip install faster-whisper).")
     st = get_settings()
     name = st.whisper_model
     with _model_lock:
-        if name not in _models:
-            from faster_whisper import WhisperModel
+        if name in _models:
+            return _models[name]
+        from faster_whisper import WhisperModel
 
-            root = st.data_dir / "models"
-            root.mkdir(parents=True, exist_ok=True)
-            progress(f"Ładuję model mowy '{name}' (pierwszy raz pobierany z internetu)…")
-            _models[name] = WhisperModel(name, device="cpu", compute_type="int8", download_root=str(root))
-        return _models[name]
+        bundled = bundled_models()
+        root = st.data_dir / "models"
+        root.mkdir(parents=True, exist_ok=True)
+        if name in bundled:
+            progress(f"Ładuję model mowy '{name}'…")
+            _models[name] = WhisperModel(str(bundled[name]), device="cpu", compute_type="int8")
+            return _models[name]
+        try:  # model pobrany wcześniej - bez sieci
+            model = WhisperModel(name, device="cpu", compute_type="int8", download_root=str(root), local_files_only=True)
+        except Exception:  # noqa: BLE001 - nie ma go jeszcze na dysku
+            model = None
+        if model is None:
+            try:
+                progress(f"Pobieram model mowy '{name}' (jednorazowo, wymaga internetu)…")
+                model = WhisperModel(name, device="cpu", compute_type="int8", download_root=str(root))
+            except Exception as exc:  # noqa: BLE001 - brak sieci: model dołączony do programu
+                fallback = next((m for m in ("small", "base", "medium", "tiny") if m in bundled), None)
+                if fallback is None:
+                    raise SpeechError(f"Model mowy '{name}' nie jest pobrany, a pobranie się nie udało: {exc}") from exc
+                progress(f"Brak internetu - używam wbudowanego modelu '{fallback}'…")
+                model = _models.get(fallback) or WhisperModel(str(bundled[fallback]), device="cpu", compute_type="int8")
+                _models[fallback] = model
+        _models[name] = model
+        return model
 
 
 def transcribe_file(path: Path, language: str | None, progress: Callable[[str], None]) -> list[Word]:

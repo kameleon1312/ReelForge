@@ -82,12 +82,26 @@ PUBLIC_PATHS = ("/login", "/static/", "/public/", "/health", "/oauth/")
 SECRET_KEYS = {"ANTHROPIC_API_KEY", "META_APP_SECRET", "TIKTOK_CLIENT_SECRET", "REELFORGE_ADMIN_PASSWORD"}
 
 
+def _cc_connected() -> bool:
+    """Czy Claude Code ma dostęp do ReelForge (rejestracja użytkownika albo folder roboczy)."""
+    try:
+        from .. import claude_code
+
+        i = claude_code.info()
+        return bool(i["registered"] or i["workspace_exists"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def create_app(start_scheduler: bool = True) -> FastAPI:
     settings: Any = live_settings  # zawsze aktualne (zmiany z panelu bez restartu)
     scheduler = Scheduler()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
+        from ..services import voice
+
+        voice.preload()  # lista głosów offline w tle - formularze lektora otwierają się bez czekania
         if start_scheduler:
             scheduler.start()
         yield
@@ -134,7 +148,8 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             {
                 "flash": flash,
                 "auth_enabled": bool(settings.admin_password),
-                "nav": name.split(".")[0],
+                "nav": "studio" if name.startswith("studio") else name.split(".")[0],
+                "offline": not settings.api_enabled,
                 **ctx,
             },
         )
@@ -265,7 +280,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
                 "brand": brand.is_configured(),
                 "assets": stats["assets"] > 0,
                 "accounts": stats["accounts"] > 0,
-                "ai": bool(settings.anthropic_api_key),
+                "ai": settings.api_enabled or _cc_connected(),
             }
             return render(
                 request, "dashboard.html", pending=pending, upcoming=upcoming, failed=failed, recent=recent, stats=stats,
@@ -289,10 +304,13 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             current = db.get(ChatSession, sid) if sid else (sessions[0] if sessions else None)
             transcript = list(current.transcript) if current else []
             active = runs.active_for(current.id) if current else None
-            ai_ready = bool(settings.anthropic_api_key)
+            if not settings.api_enabled:  # tryb offline: agentem jest Claude Code
+                from .. import claude_code
+
+                return render(request, "studio_offline.html", cc=claude_code.info(), has_chats=bool(sessions))
             return render(
                 request, "studio.html", sessions=sessions, current=current, transcript=transcript,
-                active_run=active.id if active else "", ai_ready=ai_ready,
+                active_run=active.id if active else "", ai_ready=True,
             )
 
     @app.post("/studio/new")
@@ -661,7 +679,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
 
             from ..render.music import STYLES
 
-            return render(request, "library.html", items=items, kind=kind, brand=brand, voices=voice.VOICES,
+            return render(request, "library.html", items=items, kind=kind, brand=brand, voices=voice.voice_options(),
                           default_voice=settings.tts_voice, music_styles=list(STYLES.items()))
 
     @app.post("/library/upload")
@@ -879,7 +897,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
     @app.get("/connect/meta")
     def connect_meta(request: Request) -> Response:
         if not settings.meta_app_id:
-            flash(request, "Uzupełnij META_APP_ID i META_APP_SECRET w .env", "error")
+            flash(request, "Wpisz Meta App ID i App Secret w Ustawieniach", "error")
             return RedirectResponse("/accounts", status_code=303)
         state = _new_state(request, "meta")
         return RedirectResponse(meta.authorize_url(settings.meta_app_id, _redirect_uri(request, "meta"), state, settings.meta_graph_version), status_code=303)
@@ -906,7 +924,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
     @app.get("/connect/tiktok")
     def connect_tiktok(request: Request) -> Response:
         if not settings.tiktok_client_key:
-            flash(request, "Uzupełnij TIKTOK_CLIENT_KEY i TIKTOK_CLIENT_SECRET w .env", "error")
+            flash(request, "Wpisz TikTok Client Key i Client Secret w Ustawieniach", "error")
             return RedirectResponse("/accounts", status_code=303)
         state = _new_state(request, "tiktok")
         oauth = TikTokOAuth(settings.tiktok_client_key, settings.tiktok_client_secret)
@@ -1077,9 +1095,16 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             ff = False
         with session_scope() as s:
             autopilot = bool(get_setting(s, "autopilot", settings.autopilot))
+        from .. import claude_code
+
+        cc = claude_code.info()
         checks = [
-            ("Klucz modelu AI (ANTHROPIC_API_KEY)", bool(settings.anthropic_api_key), "Wymagany dla Studia AI. Pozostałe funkcje działają bez niego."),
-            ("ffmpeg", ff, "Wymagany do renderowania wideo."),
+            ("Agent: Claude Code" if settings.offline else "Agent: API Claude",
+             cc["registered"] or cc["workspace_exists"] if settings.offline else settings.api_enabled,
+             ("Połączony - narzędzia ReelForge są dostępne w Claude Code." if cc["registered"] or cc["workspace_exists"]
+              else "Niepołączony - kliknij „Połącz z Claude Code” w karcie Claude Code.") if settings.offline
+             else ("Klucz API ustawiony." if settings.api_enabled else "Brak klucza API - wklej go albo włącz tryb offline.")),
+            ("ffmpeg", ff, "Wymagany do renderowania wideo (dołączony do programu)."),
             ("Publiczny adres (REELFORGE_PUBLIC_BASE_URL)", bool(settings.base_url), "Wymagany do publikacji zdjęć/karuzel na Instagramie i TikToku oraz do OAuth na serwerze."),
             ("Aplikacja Meta (META_APP_ID/SECRET)", bool(settings.meta_app_id and settings.meta_app_secret), "Instagram + Facebook."),
             ("Aplikacja TikTok (TIKTOK_CLIENT_KEY/SECRET)", bool(settings.tiktok_client_key and settings.tiktok_client_secret), "TikTok."),
@@ -1089,8 +1114,14 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
         ]
         from ..services import speech, voice
 
-        checks.insert(2, ("Automatyczne napisy (Whisper)", speech.available(), f"Model '{settings.whisper_model}' - pobierany przy pierwszym użyciu."))
-        checks.insert(3, ("Lektor AI", voice.available(), "Neuronowe głosy, wymagają internetu."))
+        ms = speech.model_status()
+        local = ms["selected"] in ms["bundled"] or ms["selected"] in ms["downloaded"]
+        checks.insert(2, ("Automatyczne napisy (offline)", speech.available() and ms["offline_ready"],
+                          f"Model '{ms['selected']}' " + ("na dysku - działa bez internetu." if local else
+                          f"pobierany przy pierwszym użyciu; bez internetu działa wbudowany ({', '.join(ms['bundled']) or 'brak'}).")))
+        off = voice.offline_voices()
+        checks.insert(3, ("Lektor offline", bool(off), (", ".join(v.label.split(" · ")[0] for v in off[:4]) + " - bez internetu.") if off
+                          else "Brak głosów Windows - działają głosy online (wymagają internetu)."))
         values = {k: os.environ.get(k, "") for k in EDITABLE_KEYS}
         for k, attr in (("ANTHROPIC_API_KEY", "anthropic_api_key"), ("META_APP_ID", "meta_app_id"), ("META_APP_SECRET", "meta_app_secret"),
                         ("TIKTOK_CLIENT_KEY", "tiktok_client_key"), ("TIKTOK_CLIENT_SECRET", "tiktok_client_secret"),
@@ -1098,8 +1129,49 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
                         ("TIKTOK_POST_MODE", "tiktok_post_mode"), ("REELFORGE_WHISPER_MODEL", "whisper_model"), ("REELFORGE_TTS_VOICE", "tts_voice"),
                         ("REELFORGE_TIMEZONE", "timezone"), ("REELFORGE_ADMIN_PASSWORD", "admin_password")):
             values[k] = values[k] or str(getattr(settings, attr) or "")
+        values["REELFORGE_OFFLINE"] = "1" if settings.offline else "0"
         return render(request, "settings.html", checks=checks, autopilot=autopilot, settings=settings, values=values,
-                      env_path=str(user_env_path().resolve()), voices=voice.VOICES, ff_version=ffmpeg.version())
+                      env_path=str(user_env_path().resolve()), voices=voice.voice_options(), ff_version=ffmpeg.version(), cc=cc)
+
+    @app.post("/settings/claude-code/register")
+    def claude_code_register(request: Request) -> Response:
+        from .. import claude_code
+
+        try:
+            claude_code.register()
+            flash(request, "Połączono: ReelForge jest dostępny w Claude Code (każdy projekt). Uruchom ponownie Claude Code, jeśli był otwarty.")
+        except Exception as exc:  # noqa: BLE001
+            flash(request, f"Nie udało się połączyć automatycznie: {exc}", "error")
+        return RedirectResponse(request.headers.get("referer") or "/settings#claude-code", status_code=303)
+
+    @app.post("/settings/claude-code/workspace")
+    def claude_code_workspace(request: Request) -> Response:
+        from .. import claude_code
+
+        try:
+            ws = claude_code.create_workspace()
+            if os.name == "nt" and settings.desktop:
+                os.startfile(ws)  # type: ignore[attr-defined]
+            flash(request, f"Folder roboczy gotowy: {ws} - otwórz go w Claude Code (VS Code: Plik → Otwórz folder).")
+        except OSError as exc:
+            flash(request, f"Nie udało się utworzyć folderu: {exc}", "error")
+        return RedirectResponse(request.headers.get("referer") or "/settings#claude-code", status_code=303)
+
+    @app.post("/api/content/{cid}/caption-suggest")
+    def caption_suggest(cid: str) -> JSONResponse:
+        """Opis posta z wbudowanego copywritera (offline) - z tekstów na ekranie, profilu marki i hashtagów."""
+        import random as _random
+
+        from ..services import copywriter
+
+        with session_scope() as s:
+            c = s.get(ContentItem, cid)
+            if c is None:
+                return JSONResponse({"error": "Nie ma takiej treści"}, status_code=404)
+            brand = load_brand(s)
+            text = copywriter.caption_for(brand, c.title, copywriter.texts_from_spec(c.spec or {}), c.kind,
+                                          seed=_random.randrange(1, 100_000))
+        return JSONResponse({"caption": text})
 
     @app.post("/settings/config")
     async def settings_config(request: Request) -> Response:
@@ -1116,6 +1188,8 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             updates["REELFORGE_ADMIN_PASSWORD"] = ""
         if "REELFORGE_AI_EFFORT" in updates and updates["REELFORGE_AI_EFFORT"] not in ("low", "medium", "high", "xhigh", "max"):
             updates.pop("REELFORGE_AI_EFFORT")
+        if "REELFORGE_OFFLINE" in updates and updates["REELFORGE_OFFLINE"] not in ("0", "1"):
+            updates.pop("REELFORGE_OFFLINE")
         if "TIKTOK_POST_MODE" in updates and updates["TIKTOK_POST_MODE"] not in ("inbox", "direct"):
             updates.pop("TIKTOK_POST_MODE")
         if updates.get("REELFORGE_PUBLIC_BASE_URL") and not updates["REELFORGE_PUBLIC_BASE_URL"].startswith("https://"):

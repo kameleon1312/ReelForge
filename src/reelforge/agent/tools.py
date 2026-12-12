@@ -803,12 +803,12 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "generate_voiceover",
-            "description": "Generuje lektora AI (naturalny głos neuronowy) z tekstu i dodaje nagranie do biblioteki. Zapisuje czasy słów, więc auto_subtitles działa natychmiast. Głosy: pl-PL-ZofiaNeural (kobieta), pl-PL-MarekNeural (mężczyzna), en-US-AvaNeural, en-US-AndrewNeural, de-DE-KatjaNeural, uk-UA-PolinaNeural i inne.",
+            "description": "Generuje lektora z tekstu i dodaje nagranie do biblioteki. Zapisuje czasy słów, więc auto_subtitles działa natychmiast. voice: 'auto' (domyślnie - najlepszy polski głos offline Windows, działa bez internetu), głosy offline 'win:Microsoft Adam' (mężczyzna), 'win:Microsoft Paulina' (kobieta), albo online (wymagają internetu, przy braku sieci program sam przechodzi na offline): pl-PL-ZofiaNeural, pl-PL-MarekNeural, en-US-AvaNeural, en-US-AndrewNeural, de-DE-KatjaNeural, uk-UA-PolinaNeural.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "text": {"type": "string", "description": "Pełny tekst lektora (naturalny język mówiony, bez emoji)"},
-                    "voice": {"type": "string"},
+                    "voice": {"type": "string", "description": "auto | win:<nazwa> | sapi:<nazwa> | identyfikator głosu online"},
                     "rate": {"type": "integer", "minimum": -50, "maximum": 50, "description": "Tempo w % (np. 8 = trochę szybciej, dobre dla rolek)"},
                 },
                 "required": ["text"],

@@ -2,25 +2,34 @@
 {% from "_macros.html" import icon %}
 {% block title %}Ustawienia{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Ustawienia</h1><p>Klucze i połączenia zapisujesz tutaj - działają od razu, bez restartu.</p></div></div>
+<div class="page-head"><div><h1>Ustawienia</h1><p>Zmiany działają od razu, bez restartu. Program pracuje offline - internet jest potrzebny tylko do publikacji i głosów online.</p></div></div>
 <div class="split">
   <form class="card stack" id="config" method="post" action="/settings/config" autocomplete="off">
     <h2>Konfiguracja</h2>
 
-    <h3 style="margin-top:4px">{{ icon('spark') }} Agent AI</h3>
-    <div class="field"><label>Klucz API Claude <span class="hint">- z console.anthropic.com</span></label>
-      <input type="password" name="ANTHROPIC_API_KEY" placeholder="{{ '•••••••• ustawiony - wpisz, aby zmienić' if values.ANTHROPIC_API_KEY else 'sk-ant-…' }}"></div>
-    <div class="grid g2">
-      <div class="field"><label>Model</label><input type="text" name="REELFORGE_AI_MODEL" value="{{ values.REELFORGE_AI_MODEL }}"></div>
-      <div class="field"><label>Staranność</label><select name="REELFORGE_AI_EFFORT">
-        {% for v, l in [('medium','Szybko'),('high','Starannie (zalecane)'),('xhigh','Bardzo starannie'),('max','Maksymalnie')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_AI_EFFORT == v }}>{{ l }}</option>{% endfor %}
-      </select></div>
+    <h3 style="margin-top:4px">{{ icon('spark') }} Tryb pracy</h3>
+    <div class="mode-switch">
+      <label><input type="radio" name="REELFORGE_OFFLINE" value="1" {{ 'checked' if values.REELFORGE_OFFLINE == '1' }}> <b>Offline + Claude Code</b><br>
+        <small class="muted">Bez klucza API. Agentem jest Claude Code, teksty pisze wbudowany copywriter. Zalecane.</small></label>
+      <label><input type="radio" name="REELFORGE_OFFLINE" value="0" {{ 'checked' if values.REELFORGE_OFFLINE == '0' }}> <b>API Claude</b><br>
+        <small class="muted">Czat z agentem w Studiu AI - wymaga płatnego klucza z console.anthropic.com.</small></label>
     </div>
+    <details {{ 'open' if values.REELFORGE_OFFLINE == '0' }}>
+      <summary class="muted" style="cursor:pointer;margin:6px 0">Ustawienia API Claude (tylko w trybie API)</summary>
+      <div class="field"><label>Klucz API Claude <span class="hint">- z console.anthropic.com</span></label>
+        <input type="password" name="ANTHROPIC_API_KEY" placeholder="{{ '•••••••• ustawiony - wpisz, aby zmienić' if values.ANTHROPIC_API_KEY else 'sk-ant-…' }}"></div>
+      <div class="grid g2">
+        <div class="field"><label>Model</label><input type="text" name="REELFORGE_AI_MODEL" value="{{ values.REELFORGE_AI_MODEL }}"></div>
+        <div class="field"><label>Staranność</label><select name="REELFORGE_AI_EFFORT">
+          {% for v, l in [('medium','Szybko'),('high','Starannie (zalecane)'),('xhigh','Bardzo starannie'),('max','Maksymalnie')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_AI_EFFORT == v }}>{{ l }}</option>{% endfor %}
+        </select></div>
+      </div>
+    </details>
 
     <h3>{{ icon('music') }} Studio</h3>
     <div class="grid g2">
       <div class="field"><label>Rozpoznawanie mowy <span class="hint">- auto-napisy</span></label><select name="REELFORGE_WHISPER_MODEL">
-        {% for v, l in [('base','Szybkie (base, 150 MB)'),('small','Dokładne (small, 480 MB)'),('medium','Bardzo dokładne (medium, 1,5 GB)'),('large-v3','Najlepsze (large-v3, 3 GB)')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_WHISPER_MODEL == v }}>{{ l }}</option>{% endfor %}
+        {% for v, l in [('small','Dokładne (small, wbudowany - offline)'),('base','Szybkie (base, pobierany raz)'),('medium','Bardzo dokładne (medium 1,5 GB, pobierany raz)'),('large-v3','Najlepsze (large-v3 3 GB, pobierany raz)')] %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_WHISPER_MODEL == v }}>{{ l }}</option>{% endfor %}
       </select></div>
       <div class="field"><label>Domyślny głos lektora</label><select name="REELFORGE_TTS_VOICE">
         {% for v, l in voices %}<option value="{{ v }}" {{ 'selected' if values.REELFORGE_TTS_VOICE == v }}>{{ l }}</option>{% endfor %}
@@ -54,6 +63,16 @@
     </div>
   </form>
   <div class="stack">
+    <div class="card stack" id="claude-code">
+      <h2>{{ icon('link') }} Claude Code</h2>
+      <p class="muted" style="margin:0">Claude Code steruje ReelForge przez serwer MCP - bez klucza API, na Twojej subskrypcji. Wszystko, co zrobi, pojawia się w tej aplikacji.</p>
+      <div class="row">
+        <form method="post" action="/settings/claude-code/register"><button class="btn {{ '' if cc.registered else 'primary' }}" {{ 'disabled' if not cc.cli }}>{{ icon('link') }} {{ 'Połącz ponownie' if cc.registered else 'Połącz z Claude Code' }}</button></form>
+        <form method="post" action="/settings/claude-code/workspace"><button class="btn">{{ icon('plus') }} {{ 'Otwórz folder roboczy' if cc.workspace_exists else 'Utwórz folder roboczy' }}</button></form>
+      </div>
+      <small class="muted">{% if cc.registered %}<span class="badge ok">połączony</span> {% endif %}{% if not cc.cli %}Nie znaleziono programu <code>claude</code> - wklej polecenie ręcznie: {% else %}Polecenie ręczne: {% endif %}<code style="word-break:break-all">{{ cc.command }}</code></small>
+      <a href="/studio" class="muted">Więcej: Studio AI → gotowe polecenia dla Claude Code</a>
+    </div>
     <div class="card">
       <h2>Stan systemu</h2>
       {% for name, ok, hint in checks %}

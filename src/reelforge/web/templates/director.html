@@ -78,7 +78,7 @@
       </div>
       <div class="field"><label>Komunikat na kulminacji <span class="hint">opcjonalnie</span></label><input type="text" id="message" maxlength="200" placeholder="Np. Ręcznie palona, co tydzień świeża"></div>
       <div class="field"><label>Wezwanie do działania</label><input type="text" id="cta" maxlength="60" placeholder="Np. Zamów w bio"></div>
-      <label class="check"><input type="checkbox" id="use_ai" checked> Dopracuj brakujące teksty z AI <span class="muted">(bez klisz, w tonie Twojej marki)</span></label>
+      <label class="check"><input type="checkbox" id="use_ai" checked> Dopisz brakujące teksty {{ 'wbudowanym copywriterem (offline)' if offline else 'z AI' }} <span class="muted">(haczyk, hasło, CTA i opis posta - bez klisz, z danymi Twojej marki)</span></label>
     </div>
     <div class="card">
       <h2>{{ icon('music') }} Muzyka i obraz</h2>

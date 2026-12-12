@@ -36,8 +36,19 @@ class AgentNotConfigured(RuntimeError):
     pass
 
 
+class OfflineModeError(RuntimeError):
+    """Tryb offline: program nie łączy się z API Claude."""
+
+
+OFFLINE_MESSAGE = ("Tryb offline - ReelForge nie łączy się z API Claude. Agentem jest Claude Code: "
+                   "Ustawienia → Claude Code pokazuje, jak go podłączyć (bez klucza API).")
+
+
 def make_client() -> anthropic.Anthropic:
-    key = get_settings().anthropic_api_key
+    st = get_settings()
+    if st.offline:
+        raise OfflineModeError(OFFLINE_MESSAGE)
+    key = st.anthropic_api_key
     # bez klucza SDK spróbuje innych poświadczeń (ANTHROPIC_AUTH_TOKEN, profil `ant auth login`)
     return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
@@ -270,8 +281,10 @@ class RunManager:
         def target() -> None:
             try:
                 self.agent_factory().respond(session_id, text, emit, run.cancel)
+            except OfflineModeError as exc:
+                emit("error", {"message": str(exc)})
             except anthropic.AuthenticationError:
-                emit("error", {"message": "Brak lub nieprawidłowy klucz ANTHROPIC_API_KEY - ustaw go w pliku .env."})
+                emit("error", {"message": "Brak lub nieprawidłowy klucz API Claude - wklej poprawny klucz w Ustawieniach."})
             except anthropic.RateLimitError:
                 emit("error", {"message": "Limit zapytań do modelu AI - spróbuj za chwilę."})
             except anthropic.APIConnectionError:
@@ -280,7 +293,7 @@ class RunManager:
                 emit("error", {"message": f"Błąd API modelu AI ({exc.status_code}): {exc.message}"})
             except TypeError as exc:
                 if "api_key" in str(exc).lower() or "authentication" in str(exc).lower():
-                    emit("error", {"message": "Brak klucza ANTHROPIC_API_KEY - ustaw go w pliku .env."})
+                    emit("error", {"message": "Brak klucza API Claude - wklej go w Ustawieniach."})
                 else:
                     log.exception("Błąd agenta")
                     emit("error", {"message": f"Błąd: {exc}"})

@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     desktop: bool = Field(default=False, alias="REELFORGE_DESKTOP")
 
     # --- Model AI ---
+    # Tryb offline (domyślny): program nigdy nie łączy się z API Claude. Agentem jest wtedy Claude Code
+    # (serwer MCP: ReelForge.exe --mcp), a teksty pisze wbudowany copywriter.
+    offline: bool = Field(default=True, alias="REELFORGE_OFFLINE")
     anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
     ai_model: str = Field(default="claude-opus-5-5", alias="REELFORGE_AI_MODEL")
     ai_effort: str = Field(default="high", alias="REELFORGE_AI_EFFORT")
@@ -67,7 +70,13 @@ class Settings(BaseSettings):
     # --- Studio (napisy, lektor) ---
     # tiny | base | small | medium | large-v3 - większy = dokładniej, wolniej (model pobierany raz)
     whisper_model: str = Field(default="small", alias="REELFORGE_WHISPER_MODEL")
-    tts_voice: str = Field(default="pl-PL-ZofiaNeural", alias="REELFORGE_TTS_VOICE")
+    # "auto" = najlepszy polski głos offline (Windows), a gdy go brak - głos online
+    tts_voice: str = Field(default="auto", alias="REELFORGE_TTS_VOICE")
+
+    @property
+    def api_enabled(self) -> bool:
+        """Czy wolno używać API Claude (wyłączony tryb offline i podany klucz)."""
+        return not self.offline and bool(self.anthropic_api_key)
 
     @property
     def db_path(self) -> Path:
@@ -120,7 +129,7 @@ live_settings = LiveSettings()
 
 # klucze, które można zmieniać z panelu (Ustawienia)
 EDITABLE_KEYS = (
-    "ANTHROPIC_API_KEY", "REELFORGE_AI_MODEL", "REELFORGE_AI_EFFORT",
+    "REELFORGE_OFFLINE", "ANTHROPIC_API_KEY", "REELFORGE_AI_MODEL", "REELFORGE_AI_EFFORT",
     "REELFORGE_PUBLIC_BASE_URL", "REELFORGE_ADMIN_PASSWORD", "REELFORGE_TIMEZONE",
     "META_APP_ID", "META_APP_SECRET", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_POST_MODE",
     "REELFORGE_WHISPER_MODEL", "REELFORGE_TTS_VOICE",

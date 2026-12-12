@@ -214,8 +214,9 @@ def test_director_page_and_api(client, assets: dict[str, str]) -> None:  # type:
 
     bad = client.post("/api/director/run", json={"brief": {"asset_ids": []}})
     assert bad.status_code == 422
-    # podpowiedzi haczyków bez klucza API -> czytelny komunikat
-    assert client.post("/api/director/hooks", json={"brief": {"asset_ids": [assets["photo"]]}}).status_code == 503
+    # podpowiedzi haczyków działają offline (wbudowany copywriter, bez klucza API)
+    r = client.post("/api/director/hooks", json={"brief": {"asset_ids": [assets["photo"]], "goal": "sprzedaz"}})
+    assert r.status_code == 200 and len(r.json()["hooks"]) == 5
 
 
 def test_music_generator_api(client) -> None:  # type: ignore[no-untyped-def]

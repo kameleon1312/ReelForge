@@ -13,6 +13,21 @@ Opisujesz, czego potrzebujesz („zrób 15-sekundowy film sprzedażowy na wiosen
 
 Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render nigdy nie trafiają do zewnętrznego „studia”.
 
+## Nowe w 3.1 - działa offline, bez klucza API
+
+ReelForge nie potrzebuje już klucza API Claude. Montaż, napisy, lektor, muzyka, grafiki i teksty powstają na Twoim komputerze, a agentem jest **Claude Code** (na Twojej subskrypcji).
+
+- **Tryb „Offline + Claude Code”** (domyślny) - *Ustawienia → Tryb pracy*. Żadne zapytanie nie trafia do API Claude; tryb API można włączyć z powrotem w tym samym miejscu.
+- **Claude Code jako agent** - ReelForge ma wbudowany serwer MCP z 29 narzędziami (import plików, Reżyser, montaż, lektor, napisy, muzyka, grafiki, opisy, eksport, publikacja). Podłączasz go jednym kliknięciem: *Studio AI → Połącz z Claude Code* albo poleceniem:
+  ```powershell
+  claude mcp add --scope user reelforge -- "%LOCALAPPDATA%\Programs\ReelForge\ReelForge.exe" --mcp
+  ```
+  Przycisk *Utwórz folder roboczy* zakłada `Dokumenty\ReelForge Claude Code` z instrukcjami (`CLAUDE.md`), folderem `materialy` (wrzucasz pliki) i `eksport` (gotowe filmy). Otwierasz go w VS Code albo uruchamiasz w nim `claude` i piszesz np. „zrób rolkę 15 s z plików w folderze materialy”. Wszystko, co zrobi Claude Code, od razu widać w aplikacji. W *Studio AI* są gotowe polecenia do skopiowania.
+- **Lektor offline** - polskie głosy Windows (Adam, Paulina) z czasami słów pod napisy karaoke. Głosy online (edge-tts) zostały jako opcja; gdy brak internetu, lektor sam przełącza się na głos offline.
+- **Napisy offline od pierwszego uruchomienia** - model rozpoznawania mowy *small* jest dołączony do instalatora, nic nie trzeba pobierać.
+- **Wbudowany copywriter** - haczyki, komunikaty, CTA, opisy i hashtagi pod cel, historię i emocję, bez klisz; przycisk *Napisz opis* przy każdej treści i *Podpowiedz haczyki* w Reżyserze.
+- Internet jest potrzebny tylko do publikacji na Instagram/TikTok/Facebook i do głosów online.
+
 ## Nowe w 3.0 - Reżyser montażu
 
 Wrzucasz zbiór ujęć, odpowiadasz na kilka pytań, dostajesz gotową rolkę zmontowaną tak, jak robi to doświadczony montażysta - a nie jak typowy generator.
@@ -62,11 +77,18 @@ Wrzucasz zbiór ujęć, odpowiadasz na kilka pytań, dostajesz gotową rolkę zm
 
 ## Instalacja na Windows (zalecana)
 
-1. Pobierz **`ReelForge-Setup-3.0.0.exe`** (lub zbuduj go sam - niżej).
-2. Uruchom - instalator nie wymaga uprawnień administratora. Zostawia skrót na pulpicie i w menu Start.
-3. Otwórz ReelForge → **Ustawienia** → wklej klucz API Claude. Gotowe.
+1. Pobierz **`ReelForge-Setup-3.1.0.exe`** (lub zbuduj go sam - niżej).
+2. Uruchom go dwuklikiem z Eksploratora plików - instalator nie wymaga uprawnień administratora. Zostawia skrót na pulpicie i w menu Start.
+3. Otwórz ReelForge → **Studio AI** → **Połącz z Claude Code** (jeśli używasz Claude Code). Klucz API nie jest potrzebny - program działa offline.
 
-Projekty, materiały i ustawienia trafiają do `%LOCALAPPDATA%\ReelForge` (zostają po aktualizacji). Odinstalowanie: *Ustawienia systemu → Aplikacje* albo „Odinstaluj ReelForge” w folderze programu.
+Projekty, materiały i ustawienia trafiają do `%LOCALAPPDATA%\ReelForge` (zostają po aktualizacji - nowszy instalator po prostu aktualizuje program). Odinstalowanie: *Ustawienia systemu → Aplikacje* albo „Odinstaluj ReelForge” w folderze programu.
+
+**Jeśli coś nie działa:**
+- *Windows SmartScreen* („System Windows ochronił ten komputer”) - plik nie ma płatnego podpisu cyfrowego: **Więcej informacji → Uruchom mimo to**.
+- *Antywirus* (np. Avast/AVG „CyberCapture”, „Piaskownica”) może zatrzymać nowy, nieznany plik .exe. Pozwól na uruchomienie lub dodaj wyjątek dla instalatora i folderu `%LOCALAPPDATA%\Programs\ReelForge`.
+- Dziennik instalatora: `%TEMP%\ReelForge-Setup.log`, dziennik aplikacji: `%LOCALAPPDATA%\ReelForge\logs`.
+- Autotest wszystkich funkcji: `"%LOCALAPPDATA%\Programs\ReelForge\ReelForge.exe" --selftest raport.txt` (raport w pliku).
+- Połączenia HTTPS korzystają z certyfikatów Windows, więc działają także z antywirusem skanującym HTTPS i za firmowym proxy.
 
 ### Budowanie instalatora
 
@@ -76,7 +98,8 @@ pip install -e ".[desktop,speech,build]"
 python packaging/build.py
 ```
 
-Wynik: `dist\ReelForge-Setup-3.0.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
+Wynik: `dist\ReelForge-Setup-3.1.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
+Skrypt pobiera i dołącza model rozpoznawania mowy *small* (`packaging/vendor/models`) i sam sprawdza wynik: autotest zbudowanej aplikacji (render, napisy, lektor offline, rozpoznawanie mowy, copywriter, serwer MCP, okno), a potem próbna instalacja z porównaniem każdego pliku i deinstalacja. Instalator powstaje tylko, gdy wszystko przejdzie.
 
 Aplikację desktopową możesz też uruchomić bez instalatora: `reelforge-desktop`.
 
@@ -97,7 +120,7 @@ pip install -e .
 cp .env.example .env
 ```
 
-Uzupełnij w `.env` co najmniej `REELFORGE_SECRET_KEY` i `ANTHROPIC_API_KEY`:
+Uzupełnij w `.env` co najmniej `REELFORGE_SECRET_KEY` (`ANTHROPIC_API_KEY` tylko przy `REELFORGE_OFFLINE=0`; agentem w trybie offline jest Claude Code - `reelforge mcp`):
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # -> REELFORGE_SECRET_KEY

@@ -114,7 +114,7 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse]) -> None:
 
         hooks = await asyncio.to_thread(work)
         if not hooks:
-            return JSONResponse({"error": "Podpowiedzi wymagają klucza Anthropic API (Ustawienia)."}, status_code=503)
+            return JSONResponse({"error": "Brak podpowiedzi dla tych ustawień - wpisz haczyk sam."}, status_code=503)
         return JSONResponse({"hooks": hooks})
 
     @app.post("/api/director/run")

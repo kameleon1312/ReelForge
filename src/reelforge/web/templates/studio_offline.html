@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Studio AI{% endblock %}
+{% block content %}
+{% set connected = cc.registered or cc.workspace_exists %}
+<div class="page-head">
+  <div><h1>Studio AI <span class="badge {{ 'ok' if connected else 'warn' }}" style="vertical-align:middle">{{ 'Claude Code połączony' if connected else 'Claude Code niepołączony' }}</span></h1>
+    <p>Agentem ReelForge jest <b>Claude Code</b> - działa na Twojej subskrypcji, bez klucza API. Program pracuje offline: montaż, napisy, lektor i muzyka powstają na Twoim komputerze.</p></div>
+  <div class="row">
+    <a class="btn" href="/director">{{ icon('film') }} Reżyser montażu</a>
+    <a class="btn" href="/create">{{ icon('bolt') }} Szybki start</a>
+  </div>
+</div>
+
+<div class="card" id="rf-prompt-card" style="display:none;margin-bottom:18px">
+  <div class="card-head"><h2>{{ icon('spark') }} Polecenie przygotowane dla Claude Code</h2><small class="muted">wklej je w Claude Code</small></div>
+  <textarea id="rf-prompt" rows="4" readonly style="width:100%"></textarea>
+  <div class="row" style="margin-top:10px"><button class="btn primary" type="button" data-copy-target="rf-prompt">{{ icon('check') }} Kopiuj polecenie</button></div>
+</div>
+
+<div class="grid g2" style="align-items:start">
+  <div class="card stack">
+    <h2>{{ icon('link') }} Podłącz Claude Code - raz, na stałe</h2>
+    <div class="steps grid">
+      <div class="step {{ 'done' if cc.registered }}"><span class="n">{{ icon('check') if cc.registered else '1' }}</span>
+        <div class="grow"><b>Połącz automatycznie</b><br>
+          <small class="muted">Dodaje serwer ReelForge do Claude Code dla wszystkich projektów (terminal i VS Code).</small>
+          <form method="post" action="/settings/claude-code/register" style="margin-top:8px">
+            <button class="btn {{ '' if cc.registered else 'primary' }} sm" {{ 'disabled' if not cc.cli }}>{{ icon('link') }} {{ 'Połącz ponownie' if cc.registered else 'Połącz z Claude Code' }}</button>
+          </form>
+          {% if not cc.cli %}<small class="muted">Nie znaleziono programu <code>claude</code> - użyj polecenia albo folderu roboczego niżej.</small>{% endif %}
+        </div></div>
+      <div class="step"><span class="n">2</span>
+        <div class="grow"><b>…albo wklej polecenie w terminalu</b>
+          <textarea id="cc-cmd" rows="3" readonly style="width:100%;margin-top:6px;font-family:ui-monospace,Consolas,monospace;font-size:12px">{{ cc.command }}</textarea>
+          <button class="btn sm" type="button" data-copy-target="cc-cmd" style="margin-top:6px">{{ icon('check') }} Kopiuj</button></div></div>
+      <div class="step {{ 'done' if cc.workspace_exists }}"><span class="n">{{ icon('check') if cc.workspace_exists else '3' }}</span>
+        <div class="grow"><b>Folder roboczy (polecane)</b><br>
+          <small class="muted">Folder z instrukcjami dla Claude Code, podfolderem <code>materialy</code> na Twoje pliki i <code>eksport</code> na gotowe filmy. Otwórz go w VS Code albo uruchom w nim <code>claude</code>.</small>
+          <form method="post" action="/settings/claude-code/workspace" style="margin-top:8px">
+            <button class="btn sm">{{ icon('plus') }} {{ 'Otwórz folder roboczy' if cc.workspace_exists else 'Utwórz folder roboczy' }}</button>
+          </form>
+          <small class="muted"><code>{{ cc.workspace }}</code></small></div></div>
+    </div>
+    <small class="muted">Po podłączeniu w Claude Code są narzędzia <code>mcp__reelforge__*</code>: import plików, montaż, Reżyser, lektor, napisy, muzyka, grafiki, eksport i publikacja. Dane są wspólne z tą aplikacją - wszystko, co zrobi Claude Code, zobaczysz w Treściach.</small>
+  </div>
+
+  <div class="card stack">
+    <h2>{{ icon('spark') }} Co powiedzieć Claude Code</h2>
+    <p class="muted" style="margin:0">Kliknij, aby skopiować - potem wklej w Claude Code.</p>
+    {% set prompts = [
+      ('🎬 Rolka z moich materiałów', 'Zaimportuj pliki z folderu materialy i zrób z nich dynamiczną rolkę 15 s pod Reels/TikTok: mocny haczyk, cięcia na beat, muzyka skomponowana pod montaż, napisy i CTA. Pokaż mi podgląd, a gotowy plik wyeksportuj do folderu eksport.'),
+      ('🛍️ Film sprzedażowy produktu', 'Zrób krótki film sprzedażowy naszego najważniejszego produktu ze zdjęć z biblioteki: haczyk, 3 korzyści, cena i CTA. Dodaj lektora offline i napisy karaoke. Przygotuj opisy na Instagram, TikTok i Facebook.'),
+      ('🎙️ Rolka z nagrania mówionego', 'Weź moje nagranie mówione z folderu materialy: wytnij pauzy, dodaj napisy w stylu bold, haczyk na początku i dyskretną muzykę pod głos. Wyeksportuj gotową rolkę.'),
+      ('📚 Karuzela z poradami', 'Stwórz karuzelę edukacyjną (6-7 slajdów) z praktycznymi poradami dla naszych klientów, z mocną okładką i CTA na końcu, oraz opis posta z hashtagami.'),
+      ('🗓️ Plan treści na tydzień', 'Zaplanuj treści na najbliższy tydzień: 3 rolki, 2 karuzele i 2 relacje. Zapisz plan w ReelForge, a potem wyprodukuj pierwszą rolkę.'),
+      ('✍️ Uzupełnij profil marki', 'Zadaj mi pytania o moją markę (oferta, odbiorcy, ton, CTA, hashtagi) i zapisz odpowiedzi w profilu marki ReelForge.'),
+    ] %}
+    {% for label, text in prompts %}
+    <button class="list-item" type="button" data-copy-text="{{ text }}" style="text-align:left;cursor:pointer;background:none;border:0;width:100%">
+      <div class="grow"><b>{{ label }}</b><br><small class="muted">{{ text[:120] }}…</small></div>
+      <span class="badge">Kopiuj</span>
+    </button>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card" style="margin-top:18px">
+  <h2>{{ icon('bolt') }} Bez agenta też zrobisz wszystko</h2>
+  <div class="grid g2">
+    <a class="list-item" href="/director"><div class="grow"><b>Reżyser montażu</b><br><small class="muted">Wrzuć ujęcia, odpowiedz na kilka pytań - montaż na beat, przejścia, muzyka i teksty (wbudowany copywriter offline).</small></div></a>
+    <a class="list-item" href="/create"><div class="grow"><b>Szybki start</b><br><small class="muted">Film sprzedażowy, rolka ze zdjęć, karuzela, rolka z nagrania - w minutę.</small></div></a>
+    <a class="list-item" href="/library"><div class="grow"><b>Biblioteka</b><br><small class="muted">Lektor offline, kompozytor muzyki, wycinanie ciszy.</small></div></a>
+    <a class="list-item" href="/content"><div class="grow"><b>Treści i edytor</b><br><small class="muted">Timeline, napisy karaoke, filtry, przejścia, eksport.</small></div></a>
+  </div>
+  {% if has_chats %}<small class="muted">Wcześniejsze rozmowy z agentem API są zachowane - zobaczysz je po wyłączeniu trybu offline w Ustawieniach.</small>{% endif %}
+</div>
+
+<script>
+(function () {
+  function toast(msg) {
+    var t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 1800);
+  }
+  function copy(text) {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Skopiowano - wklej w Claude Code'); },
+      function () { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Skopiowano'); });
+  }
+  document.querySelectorAll('[data-copy-target]').forEach(function (b) {
+    b.addEventListener('click', function () { copy(document.getElementById(b.dataset.copyTarget).value); });
+  });
+  document.querySelectorAll('[data-copy-text]').forEach(function (b) {
+    b.addEventListener('click', function () { copy(b.dataset.copyText); });
+  });
+  var p = sessionStorage.getItem('rf_prompt');
+  if (p) {
+    sessionStorage.removeItem('rf_prompt');
+    document.getElementById('rf-prompt').value = p;
+    document.getElementById('rf-prompt-card').style.display = '';
+  }
+})();
+</script>
+{% endblock %}

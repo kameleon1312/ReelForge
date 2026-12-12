@@ -499,3 +499,15 @@ h1 { font-size: 28px; font-weight: 800; letter-spacing: -.025em; }
 .music-gen { display: grid; gap: 12px; }
 .music-gen audio { width: 100%; }
 @media (max-width: 820px) { .dir-hero { padding: 20px; } .opt > span { min-width: 0; } }
+
+/* ---------- tryb offline / Claude Code ---------- */
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 90; padding: 10px 16px; border-radius: 12px;
+  background: var(--card2); border: 1px solid var(--line); color: var(--text); font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.step .grow { flex: 1; min-width: 0; }
+.step { align-items: flex-start; }
+button.list-item { color: inherit; font: inherit; }
+button.list-item:hover .badge, a.list-item:hover b { color: var(--accent, #ff3d6e); }
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-switch label { display: block; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg2); cursor: pointer; }
+.mode-switch input { margin-right: 6px; }
+.mode-switch label:has(input:checked) { border-color: var(--accent, #ff3d6e); background: rgba(255, 61, 110, .07); }

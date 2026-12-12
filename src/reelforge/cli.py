@@ -123,5 +123,13 @@ def tick() -> None:
     typer.echo(json.dumps(run_tick()))
 
 
+@app.command()
+def mcp() -> None:
+    """Serwer MCP dla Claude Code (stdio): `claude mcp add reelforge -- reelforge mcp`."""
+    from .mcp_server import main as mcp_main
+
+    mcp_main()
+
+
 if __name__ == "__main__":
     app()

@@ -513,6 +513,10 @@ def ai_copy(brief: Brief, brand: BrandKit, footage_desc: list[str], n_lines: int
     st = get_settings()
     if not brief.use_ai:
         return {}
+    if not st.api_enabled:  # tryb offline: wbudowany copywriter
+        from . import copywriter
+
+        return copywriter.write(brief, brand, footage_desc, n_lines, seed=_copy_seed(brief))
     try:
         from ..agent.runner import make_client
 
@@ -542,13 +546,28 @@ def ai_copy(brief: Brief, brand: BrandKit, footage_desc: list[str], n_lines: int
             if any(w and w in str(data.get(k, "")).lower() for w in banned):
                 data[k] = ""
         return data
-    except Exception as exc:  # noqa: BLE001 - bez AI reżyser działa dalej na tekstach twórcy
-        log.info("Teksty AI niedostępne: %s", exc)
-        return {}
+    except Exception as exc:  # noqa: BLE001 - bez AI reżyser pisze teksty wbudowanym copywriterem
+        log.info("Teksty AI niedostępne (%s) - używam copywritera offline", exc)
+        from . import copywriter
+
+        return copywriter.write(brief, brand, footage_desc, n_lines, seed=_copy_seed(brief))
+
+
+def _copy_seed(brief: Brief) -> int:
+    """Stałe ziarno dla tego samego zestawu ujęć i odpowiedzi - ten sam brief daje te same teksty."""
+    import zlib
+
+    key = "|".join(brief.asset_ids) + f"|{brief.goal}|{brief.story}|{brief.feeling}|{brief.title}"
+    return zlib.crc32(key.encode("utf-8")) % 100_000
 
 
 def suggest_hooks(s: Session, brief: Brief) -> list[str]:
     brand = load_brand(s)
+    if not get_settings().api_enabled:
+        from . import copywriter
+        import random as _r
+
+        return copywriter.hooks(brand, brief.goal, brief.story, brief.feeling, n=5, seed=_r.randrange(1, 100_000))
     data = ai_copy(brief.model_copy(update={"use_ai": True}), brand, [], 0)
     return [h for h in data.get("hooks", []) if h][:5]
 
