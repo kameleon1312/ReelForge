@@ -31,6 +31,22 @@
   </div>
 </details>
 
+<details class="card" id="music-card" style="margin-bottom:18px">
+  <summary><b>{{ icon('music') }} Kompozytor muzyki</b> <span class="muted">- oryginalny utwór bez licencji: intro, budowanie, drop i zakończenie. Twój na zawsze, bez ryzyka blokady na IG/TikTok/FB.</span></summary>
+  <div class="music-gen" style="margin-top:14px">
+    <div class="opts" id="mg-styles">
+      {% for k, st in music_styles %}<label class="opt sm"><input type="radio" name="mg-style" value="{{ k }}" {{ 'checked' if loop.first }}><span>{{ st.label }}<small>{{ st.description }}</small></span></label>{% endfor %}
+    </div>
+    <div class="grid g4">
+      <div class="field"><label>Długość <span class="hint" id="mg-dur-v">20 s</span></label><input type="range" id="mg-dur" min="8" max="90" value="20" style="width:100%;accent-color:var(--accent)"></div>
+      <div class="field"><label>Energia <span class="hint" id="mg-en-v">60%</span></label><input type="range" id="mg-en" min="10" max="100" value="60" style="width:100%;accent-color:var(--cyan)"></div>
+      <div class="field"><label>Tempo <span class="hint">BPM, puste = styl</span></label><input type="number" id="mg-bpm" min="60" max="180" placeholder="auto"></div>
+      <div class="field"><label>&nbsp;</label><button type="button" class="btn primary" id="mg-go" style="width:100%">{{ icon('music') }} Skomponuj</button></div>
+    </div>
+    <div id="mg-out" class="muted"></div>
+  </div>
+</details>
+
 <div class="filters">
   <a class="chip {{ 'active' if not kind }}" href="/library">Wszystko ({{ items|length if not kind else '…' }})</a>
   <a class="chip {{ 'active' if kind == 'image' }}" href="/library?kind=image">Zdjęcia</a>

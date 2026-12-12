@@ -541,6 +541,62 @@ def analyze_music(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
     })
 
 
+def analyze_footage(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import director
+
+    ids = [str(x) for x in inp["asset_ids"]][:60]
+    with session_scope() as s:
+        q = director.questions(s, ids, lambda m: ctx.emit("progress", {"message": m}))
+    return ToolOutput.text({
+        "ujecia": q["clips"], "pytania_do_tworcy": [{"pytanie": x["question"], "dlaczego": x["why"]} for x in q["questions"]],
+        "sugerowana_max_dlugosc_s": q["suggested_max_length"], "paleta": q["palette"],
+        "wskazowka": "Energia/jakość pomagają wybrać otwarcie i kulminację. Zapytaj twórcę o brakujące decyzje, potem direct_reel.",
+    })
+
+
+def direct_reel(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import director
+
+    data = {k: v for k, v in inp.items() if v is not None}
+    data.setdefault("use_ai", False)  # teksty pisze agent sam (pola hook/message/cta) - bez drugiego wywołania modelu
+    try:
+        brief = director.Brief.model_validate(data)
+    except Exception as exc:  # noqa: BLE001
+        raise ToolError(f"Nieprawidłowy brief: {exc}") from exc
+    with session_scope() as s:
+        try:
+            res = director.direct(s, brief, progress=lambda m: ctx.emit("progress", {"message": m}), render=False)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+    outs = []
+    for cid in res.content_ids:
+        outs.append(_render_and_report(ctx, cid))
+    blocks: list[dict[str, Any]] = []
+    for o in outs:
+        blocks += o.content
+    blocks.append({"type": "text", "text": json.dumps({"warianty": res.plans, "next": "Oceń warianty jak montażysta. Poprawki: update_content (scenariusz zawiera przejścia, efekty i muzykę)."}, ensure_ascii=False)})
+    return ToolOutput(blocks, res.content_ids[0] if res.content_ids else None)
+
+
+def compose_music(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..render import music as composer
+    from ..services import music as music_svc
+
+    style = inp.get("style", "energy")
+    if style not in composer.STYLES:
+        raise ToolError(f"Styl: {', '.join(composer.STYLES)}")
+    with session_scope() as s:
+        asset, plan, comp = music_svc.generate(
+            s, style, float(inp.get("duration", 20)), seed=inp.get("seed"), bpm=inp.get("bpm"),
+            energy=float(inp.get("energy", 0.6)), title=inp.get("title", ""),
+        )
+        return ToolOutput.text({
+            "asset_id": asset.id, "styl": composer.STYLES[style].label, "bpm": plan.bpm, "tonacja": comp.key_name,
+            "drop_s": plan.drop_times(), "dlugosc_s": round(plan.duration, 2),
+            "wskazowka": f"Beat = {60 / plan.bpm:.3f} s. Cięcia na wielokrotnościach beatu, kulminacja na dropie. Utwór jest oryginalny i wolny od licencji.",
+        })
+
+
 # --------------------------------------------------------------------------- definicje
 
 
@@ -785,6 +841,56 @@ def tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "analyze_footage",
+            "description": "Analiza ujęć jak u montażysty: energia (ruch), jakość (ostrość, ekspozycja), kierunek ruchu kamery, "
+                           "mowa w dźwięku, paleta barw, cięcia w klipie. Zwraca też pytania, które warto zadać twórcy.",
+            "input_schema": {"type": "object", "properties": {"asset_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["asset_ids"]},
+        },
+        {
+            "name": "direct_reel",
+            "description": "REŻYSER: montuje rolkę z zestawu ujęć jak profesjonalny montażysta - dramaturgia (haczyk, budowanie, "
+                           "kulminacja na dropie, CTA), cięcia na beat, przejścia i efekty dobrane do emocji, najlepsze fragmenty klipów, "
+                           "oryginalna muzyka skomponowana pod montaż i sound design. Najlepszy wybór, gdy użytkownik daje zbiór ujęć. "
+                           "Teksty (hook, message, cta) napisz sam - krótko, konkretnie, bez klisz.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "asset_ids": {"type": "array", "items": {"type": "string"}},
+                    "goal": {"type": "string", "enum": ["sprzedaz", "zasieg", "marka", "edukacja", "wydarzenie", "opinie"]},
+                    "story": {"type": "string", "enum": ["auto", "problem_rozwiazanie", "przed_po", "pokaz", "kulisy", "lista", "nastroj", "zapowiedz"]},
+                    "feeling": {"type": "string", "enum": ["energia", "luksus", "cieplo", "humor", "napiecie", "spokoj", "inspiracja", "nostalgia"]},
+                    "pace": {"type": "string", "enum": ["spokojne", "rytmiczne", "dynamiczne", "szalone"]},
+                    "length": {"type": "number", "description": "Docelowa długość w s (5-90)"},
+                    "format": {"type": "string", "enum": ["9:16", "4:5", "1:1"]},
+                    "hook": {"type": "string", "description": "Tekst haczyka na pierwszym ujęciu (max ~7 słów)"},
+                    "message": {"type": "string", "description": "Komunikat na kulminacji (opcjonalnie)"},
+                    "cta": {"type": "string"},
+                    "text_amount": {"type": "string", "enum": ["brak", "minimum", "narracja"]},
+                    "music": {"type": "string", "enum": ["generate", "library", "none"]},
+                    "music_style": {"type": "string", "enum": ["energy", "trap", "chill", "cinematic", "luxury", "upbeat", "emotional", "retro"]},
+                    "music_asset_id": {"type": "string"},
+                    "first_asset_id": {"type": "string", "description": "Ujęcie otwierające"},
+                    "hero_asset_id": {"type": "string", "description": "Ujęcie kulminacji"},
+                    "keep_audio": {"type": "boolean"},
+                    "vertical_fit": {"type": "string", "enum": ["cover", "contain_blur"]},
+                    "look": {"type": "string"},
+                    "cinematic_bars": {"type": "boolean"},
+                    "variants": {"type": "integer", "description": "1-3 warianty (A brief, B odważniej, C filmowo)"},
+                    "title": {"type": "string"},
+                },
+                "required": ["asset_ids"],
+            },
+        },
+        {
+            "name": "compose_music",
+            "description": "Komponuje oryginalny utwór bez licencji (synteza na miejscu) i dodaje go do biblioteki. Style: energy, trap, chill, "
+                           "cinematic, luxury, upbeat, emotional, retro. Ma intro, budowanie, drop z riserem i zakończenie.",
+            "input_schema": {"type": "object", "properties": {
+                "style": {"type": "string"}, "duration": {"type": "number"}, "bpm": {"type": "number"},
+                "energy": {"type": "number", "description": "0-1"}, "seed": {"type": "integer"}, "title": {"type": "string"},
+            }, "required": ["style", "duration"]},
+        },
+        {
             "name": "analyze_music",
             "description": "Analizuje rytm utworu: tempo (BPM), długość beatu i pierwsze beaty - do planowania długości scen.",
             "input_schema": {"type": "object", "properties": {"asset_id": {"type": "string"}, "start": {"type": "number"}}, "required": ["asset_id"]},
@@ -818,6 +924,9 @@ HANDLERS: dict[str, Callable[[ToolContext, dict[str, Any]], ToolOutput]] = {
     "auto_subtitles": auto_subtitles,
     "remove_silence": remove_silence,
     "analyze_music": analyze_music,
+    "analyze_footage": analyze_footage,
+    "direct_reel": direct_reel,
+    "compose_music": compose_music,
 }
 
 REQUIRED: dict[str, list[str]] = {t["name"]: t["input_schema"].get("required", []) for t in tool_definitions()}

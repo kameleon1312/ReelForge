@@ -13,6 +13,21 @@ Opisujesz, czego potrzebujesz („zrób 15-sekundowy film sprzedażowy na wiosen
 
 Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render nigdy nie trafiają do zewnętrznego „studia”.
 
+## Nowe w 3.0 - Reżyser montażu
+
+Wrzucasz zbiór ujęć, odpowiadasz na kilka pytań, dostajesz gotową rolkę zmontowaną tak, jak robi to doświadczony montażysta - a nie jak typowy generator.
+
+- **Reżyser** (zakładka *Reżyser*) - kreator w 4 krokach: materiał → kierunek → słowa i muzyka → premiera. Pytania wynikają z tego, co jest w Twoich ujęciach (od którego zaczynamy, co jest kulminacją, jak pokazać poziome kadry, czy zostawić dźwięk otoczenia, co z ciemnymi ujęciami), plus cel, emocja, historia, tempo i długość.
+- **Analiza ujęć** - dla każdego klipu: energia ruchu, ostrość, ekspozycja, kolorystyka, kierunek ruchu kamery, cięcia wewnątrz klipu, obecność mowy, punkt skupienia kadru. Reżyser wybiera z klipów najlepsze fragmenty (z akcją tuż po cięciu) i nie powtarza tych samych.
+- **Dramaturgia montażu** - haczyk w pierwszych 0,5 s, przyspieszające budowanie, najlepsze ujęcie dokładnie na dropie muzyki, oddech, puenta z CTA. 80-90% to twarde cięcia na beat; efektowne przejście jest akcentem, nie ozdobnikiem.
+- **Przejścia i efekty jak w montażowni** - whip pan z rozmyciem ruchu (w kierunku ruchu kamery), punch-in, błysk, glitch, light leak, przejście przez czerń, wstrząs, wyostrzenie, rampy prędkości ze zwolnieniem (interpolacja klatek), najazd do punktu skupienia, ziarno filmowe, kinowe pasy. Każde cięcie może mieć własne przejście.
+- **Kompozytor muzyki bez licencji** - 8 stylów (energy, trap, chill, kinowy, luksus, pop, emocje, synthwave). Utwór powstaje *pod konkretny montaż*: tempo dopasowane do długości, drop z riserem i uderzeniem dokładnie na kulminacji, cisza tuż przed dropem, akord zamykający na CTA, głośność -14 LUFS. Muzykę generujesz też samodzielnie w *Bibliotece*.
+- **Sound design** - whoosh, riser, impact, boom, glitch, swell dopasowywane automatycznie do przejść i efektów.
+- **Warianty A/B/C** - „zgodnie z briefem”, „odważniej” i „filmowo” do porównania obok siebie, z osią czasu ról ujęć i listą decyzji reżyserskich.
+- **Teksty bez klisz AI** - haczyki, komunikaty i opisy pisane według zasad copywritingu (konkret, liczba, detal, język klienta; zakaz „odkryj”, „magia”, „na wyższy poziom”). Przycisk *Podpowiedz haczyki*.
+- **Agent zna Reżysera** - w Studiu AI wystarczy „zmontuj rolkę z tych ujęć”, agent przeanalizuje materiał, dopyta i użyje narzędzi `analyze_footage`, `direct_reel`, `compose_music`.
+- **Nowy wygląd** - ciemny interfejs z kolorowymi akcentami; w edytorze osi czasu przejście, efekty i rampa prędkości dla każdej sceny.
+
 ## Nowe w 2.0
 
 - **Aplikacja na Windows z instalatorem** - skrót na pulpicie, własne okno, bez wiersza poleceń.
@@ -30,6 +45,7 @@ Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render n
 
 | Obszar | Funkcje |
 |---|---|
+| **Reżyser** | Kreator montażu ze zbioru ujęć: analiza materiału, pytania naprowadzające, plan dramaturgii, cięcia na beat, dobór najlepszych fragmentów, przejścia i efekty do emocji, oryginalna muzyka pod montaż, sound design, warianty A/B/C |
 | **Edytor wideo** | Oś czasu ze ścieżkami (wideo, teksty, napisy, lektor, muzyka), przeciąganie i przycinanie scen, dzielenie w miejscu głowicy, podgląd na żywo, inspektor sceny/tekstów/projektu, cofnij/ponów, skróty (spacja, S, Ctrl+Z/S/D, Delete) |
 | **Studio AI** | Czat z agentem, strumieniowane odpowiedzi, podgląd na żywo każdego kroku (montaż, grafiki, opisy), karty gotowych treści w rozmowie, historia rozmów |
 | **Wideo** | Rolki i filmy sprzedażowe 9:16 / 1:1 / 4:5, filtry kolorystyczne, rozmyte tło, prędkość klipów, cięcia na beat, napisy karaoke/bold, lektor AI, wycinanie pauz, Ken Burns na zdjęciach, kadrowanie klipów, przejścia (xfade), animacje tekstu (fade, slide, pop, maszyna do pisania), napisy, muzyka z automatycznym wyciszaniem pod lektora, znak wodny z logo, okładka, strefy bezpieczne pod interfejs aplikacji |
@@ -46,7 +62,7 @@ Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render n
 
 ## Instalacja na Windows (zalecana)
 
-1. Pobierz **`ReelForge-Setup-2.0.0.exe`** (lub zbuduj go sam - niżej).
+1. Pobierz **`ReelForge-Setup-3.0.0.exe`** (lub zbuduj go sam - niżej).
 2. Uruchom - instalator nie wymaga uprawnień administratora. Zostawia skrót na pulpicie i w menu Start.
 3. Otwórz ReelForge → **Ustawienia** → wklej klucz API Claude. Gotowe.
 
@@ -60,7 +76,7 @@ pip install -e ".[desktop,speech,build]"
 python packaging/build.py
 ```
 
-Wynik: `dist\ReelForge-Setup-2.0.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
+Wynik: `dist\ReelForge-Setup-3.0.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
 
 Aplikację desktopową możesz też uruchomić bez instalatora: `reelforge-desktop`.
 
@@ -131,6 +147,8 @@ Bez podłączonych kont ReelForge nadal tworzy treści - pobierzesz je przyciski
 - „Zaplanuj na przyszły tydzień 3 posty i 2 rolki pod promocję -20% na serwis, publikacje wt/czw/sob o 18:00”
 - „Które treści z ostatniego miesiąca działały najlepiej? Zrób 3 kolejne w tym stylu”
 
+**Z Reżyserem** - zakładka *Reżyser*: zaznacz ujęcia (albo przeciągnij nowe), kliknij *Analizuj materiał*, odpowiedz na pytania i kliknij *Montuj*. Po 1-3 minutach na wariant masz gotowe filmy do porównania, z przyciskiem *Dopracuj w edytorze*.
+
 **Bez AI** - zakładka *Szybki start*: wypełniasz formularz, dostajesz gotową treść w barwach marki.
 
 **Każdą treść możesz poprawić**: opisy dla każdej platformy osobno, scenariusz JSON (dla zaawansowanych), ponowny render, duplikat do testów A/B.
@@ -152,9 +170,11 @@ reelforge tick                                # jednorazowy przebieg harmonogram
 ```
 src/reelforge/
 ├── agent/        pętla agenta (Claude API, strumieniowanie, narzędzia, prompt systemowy)
-├── render/       silnik montażu: scenariusz → ffmpeg, typografia, grafiki, napisy, filtry, rytm, podgląd
+├── render/       silnik montażu: scenariusz → ffmpeg, przejścia i efekty, typografia, grafiki, napisy, filtry, rytm,
+│                 analiza ujęć (analysis), kompozytor muzyki (music), efekty dźwiękowe (sound), podgląd
 ├── platforms/    klienci API: Instagram, Facebook (Graph API), TikTok (Content Posting API)
-├── services/     biblioteka, treści, szablony, publikacje, harmonogram, konta, mowa, lektor, montaż
+├── services/     biblioteka, treści, szablony, publikacje, harmonogram, konta, mowa, lektor, montaż,
+│                 Reżyser (director), analiza materiału (footage), muzyka (music)
 ├── desktop.py    aplikacja okienkowa (serwer w tle + okno WebView2)
 ├── web/          panel FastAPI + szablony + statyczne pliki
 ├── brand.py      profil marki
@@ -173,7 +193,7 @@ pip install -e ".[dev,speech]"
 pytest
 ```
 
-Testy obejmują render (prawdziwy ffmpeg), klientów API platform (odpowiedzi zamockowane zgodnie z dokumentacją), harmonogram publikacji, pętlę agenta i panel webowy.
+Testy obejmują render (prawdziwy ffmpeg), Reżysera (analiza, plan, pełny montaż), kompozytora muzyki i efekty dźwiękowe, klientów API platform (odpowiedzi zamockowane zgodnie z dokumentacją), harmonogram publikacji, pętlę agenta i panel webowy.
 
 ## Fonty
 

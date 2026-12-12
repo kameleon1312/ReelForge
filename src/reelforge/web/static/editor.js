@@ -38,20 +38,34 @@
   }
 
   const assetById = (id) => assets.find((a) => a.id === id);
-  const td = () => (spec.transition === 'none' || spec.scenes.length < 2 ? 0 : spec.transition_duration);
+  // przejście WCHODZĄCE w scenę i (jak Storyboard.transition_into / cut_duration po stronie serwera)
+  const DESIGNER_DUR = { cut: 0, punch: 0, whip_left: 0.24, whip_right: 0.24, whip_up: 0.24, whip_down: 0.24, flash: 0.22, glitch: 0.12, leak: 0.5, dip: 0.5 };
+  const trInto = (i) => {
+    if (i <= 0 || i >= spec.scenes.length) return 'cut';
+    const tr = spec.scenes[i].transition || spec.transition;
+    return tr === 'none' || tr === 'cut' ? 'cut' : tr;
+  };
+  const cutDur = (i) => {
+    const tr = trInto(i);
+    if (tr === 'cut' || tr === 'punch') return 0;
+    const own = spec.scenes[i].transition_duration;
+    if (own != null) return own;
+    return tr in DESIGNER_DUR ? DESIGNER_DUR[tr] : spec.transition_duration;
+  };
+  const td = () => { let m = 0; for (let i = 1; i < spec.scenes.length; i++) m = Math.max(m, cutDur(i)); return m; };
   function starts() {
-    const out = []; let t = 0; const d = td();
-    spec.scenes.forEach((sc) => { out.push(t); t += sc.duration - d; });
+    const out = []; let t = 0;
+    spec.scenes.forEach((sc, i) => { if (i > 0) t -= cutDur(i); out.push(t); t += sc.duration; });
     return out;
   }
-  const total = () => Math.max(0, spec.scenes.reduce((a, s) => a + s.duration, 0) - td() * Math.max(0, spec.scenes.length - 1));
+  const total = () => { const st = starts(); const n = spec.scenes.length; return n ? Math.max(0, st[n - 1] + spec.scenes[n - 1].duration) : 0; };
   function locate(t) {
     const st = starts();
     let i = 0;
     for (let k = 0; k < st.length; k++) if (st[k] <= t + 1e-6) i = k;
     return { i, local: clamp(t - st[i], 0, spec.scenes[i].duration - 0.01) };
   }
-  const minDur = () => Math.max(0.8, td() * 2 + 0.25);
+  const minDur = () => Math.max(0.4, td() * 2 + 0.25);
 
   // ------------------------------------------------------------------ historia
   function commit() {
@@ -408,6 +422,23 @@
       c2.addEventListener('input', () => { bg.color2 = c2.value; changed(false); }); c2.addEventListener('change', () => commit());
       box.append(field('Kolory', h('div', { class: 'row' }, c1, bg.type === 'gradient' ? c2 : null, h('button', { class: 'btn sm ghost', onclick: () => { delete bg.color; delete bg.color2; commit(); renderAll(); } }, 'Kolory marki'))));
     }
+    if (bg.type === 'asset' && a && a.kind === 'video') {
+      box.append(field('Rampa prędkości', select(O.ramps, bg.ramp || 'none', (v) => { bg.ramp = v; changed(); }), 'zwolnienie w kulminacji ujęcia'));
+    }
+    if (sel > 0) {
+      box.append(h('h3', { style: 'margin-top:14px' }, 'Wejście w scenę'));
+      box.append(field('Przejście', select([['', 'Jak w projekcie'], ...O.transitions], sc.transition || '', (v) => {
+        sc.transition = v || null; sc.transition_duration = null; changed(); renderScene();
+      })));
+      const tr = trInto(sel);
+      if (tr !== 'cut' && tr !== 'punch') box.append(field('Długość przejścia', slider(0.08, 1.2, 0.02, cutDur(sel), (v, fin) => { sc.transition_duration = v; changed(fin); }, ' s')));
+    }
+    sc.effects = sc.effects || [];
+    box.append(field('Efekty sceny', h('div', { class: 'row', style: 'gap:6px' }, ...O.effects.map(([k, l]) => {
+      const cb = h('input', { type: 'checkbox', checked: sc.effects.includes(k) });
+      cb.onchange = () => { sc.effects = cb.checked ? [...sc.effects, k] : sc.effects.filter((x) => x !== k); changed(); };
+      return h('label', { class: 'check', style: 'font-size:12.5px' }, cb, ' ' + l);
+    }))));
     box.append(field('Filtr', select([['', 'Jak w projekcie'], ...O.looks], bg.look || '', (v) => { bg.look = v || null; changed(); })));
     box.append(field('Przyciemnienie pod tekst', slider(0, 0.85, 0.05, sc.dim, (v, fin) => { sc.dim = v; changed(fin); })));
   }
@@ -464,8 +495,15 @@
   function renderProject() {
     const box = $('edProject'); box.innerHTML = '';
     box.append(h('h3', {}, 'Projekt'));
-    box.append(field('Przejścia między scenami', select(O.transitions, spec.transition, (v) => { spec.transition = v; changed(); })));
-    if (spec.transition !== 'none') box.append(field('Długość przejścia', slider(0.15, 1, 0.05, spec.transition_duration, (v, fin) => { spec.transition_duration = v; changed(fin); }, ' s')));
+    box.append(field('Przejścia między scenami', select(O.transitions, spec.transition, (v) => { spec.transition = v; changed(); }), 'domyślne - każda scena może mieć własne'));
+    if (spec.transition !== 'none' && spec.transition !== 'cut') box.append(field('Długość przejścia', slider(0.1, 1, 0.05, spec.transition_duration, (v, fin) => { spec.transition_duration = v; changed(fin); }, ' s')));
+    const sfx = h('input', { type: 'checkbox', checked: spec.auto_sfx !== false });
+    sfx.onchange = () => { spec.auto_sfx = sfx.checked; changed(); };
+    box.append(h('label', { class: 'check' }, sfx, ' Sound design przejść (whoosh, uderzenia)'));
+    const lb = h('input', { type: 'checkbox', checked: !!spec.letterbox });
+    lb.onchange = () => { spec.letterbox = lb.checked; changed(); };
+    box.append(h('label', { class: 'check' }, lb, ' Kinowe pasy'));
+    box.append(field('Ziarno filmowe', slider(0, 1, 0.05, spec.grain || 0, (v, fin) => { spec.grain = v; changed(fin); })));
     box.append(field('Filtr całego filmu', select(O.looks, spec.look, (v) => { spec.look = v; changed(); })));
     const pb = h('input', { type: 'checkbox', checked: !!spec.progress_bar });
     pb.onchange = () => { spec.progress_bar = pb.checked; changed(); };
@@ -579,9 +617,9 @@
   };
   function fitToLength(target) {
     const cur = total(); if (cur <= 0) return;
-    const d = td(); const n = spec.scenes.length;
+    let overlap = 0; for (let i = 1; i < spec.scenes.length; i++) overlap += cutDur(i);
     const sum = spec.scenes.reduce((a, s) => a + s.duration, 0);
-    const k = (target + d * (n - 1)) / sum;
+    const k = (target + overlap) / sum;
     spec.scenes.forEach((s) => { s.duration = clamp(Math.round(s.duration * k * 10) / 10, minDur(), 30); fixTexts(s); });
   }
 

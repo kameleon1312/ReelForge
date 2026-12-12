@@ -109,42 +109,36 @@ def analyze(path: Path | str, start: float = 0.0, duration: float | None = 120.0
 def snap_to_beats(sb: Storyboard, beats: list[float]) -> Storyboard:
     """Przesuwa cięcia między scenami na najbliższe beaty (czas trwania scen lekko się zmienia).
 
-    Cięcie = środek przejścia. Zachowujemy minimalną długość sceny i kolejność.
+    Cięcie = środek przejścia (dla cięcia twardego - moment zmiany obrazu). Każde przejście
+    może mieć inną długość; pilnujemy minimalnej długości sceny i kolejności.
     """
     n = len(sb.scenes)
     if n < 2 or len(beats) < 2:
         return sb
-    td = sb.effective_transition
-    min_d = max(0.8, td * 2 + 0.25)
-    data = sb.model_dump()
-    durs = [s.duration for s in sb.scenes]
-    # obecne cięcia
-    cuts, t = [], 0.0
-    for i in range(n - 1):
-        t += durs[i] - (td if i > 0 else 0)
-        cuts.append(t - td / 2)
+    tds = [0.0] + [sb.cut_duration(i) for i in range(1, n)] + [0.0]  # tds[i] = przejście do sceny i
+    min_d = [max(0.8, tds[i] + tds[i + 1] + 0.25) for i in range(n)]
+    cuts = sb.cut_times()
+    starts0 = sb.scene_starts()
     beats_arr = np.array(beats)
     new_cuts: list[float] = []
-    prev = 0.0
-    for i, c in enumerate(cuts):
-        earliest = prev + (min_d - td / 2 if i == 0 else min_d - td)
+    prev_start = 0.0
+    for k, c in enumerate(cuts):
+        i = k + 1  # scena zaczynająca się po tym cięciu
+        # scena i-1 musi trwać co najmniej min_d: start_i + td_i >= start_{i-1} + min_d
+        earliest = prev_start + min_d[i - 1] - tds[i] + tds[i] / 2
         cand = beats_arr[beats_arr >= earliest]
-        if cand.size == 0:
-            new_cuts.append(max(c, earliest))
-        else:
-            new_cuts.append(float(cand[np.argmin(np.abs(cand - c))]))
-        prev = new_cuts[-1]
-    # cięcia -> długości scen
+        cut = max(c, earliest) if cand.size == 0 else float(cand[np.argmin(np.abs(cand - c))])
+        new_cuts.append(cut)
+        prev_start = cut - tds[i] / 2
+    starts = [0.0] + [new_cuts[k] - tds[k + 1] / 2 for k in range(n - 1)]
+    data = sb.model_dump()
     new_d: list[float] = []
-    offsets = [c - td / 2 for c in new_cuts]
     for i in range(n):
-        if i == 0:
-            d = offsets[0] + td
-        elif i < n - 1:
-            d = offsets[i] - offsets[i - 1] + td
+        if i < n - 1:
+            d = starts[i + 1] + tds[i + 1] - starts[i]
         else:
-            d = durs[-1]
-        new_d.append(round(max(min_d, min(30.0, d)), 3))
+            d = sb.scenes[-1].duration
+        new_d.append(round(max(min_d[i], min(30.0, d)), 3))
     for sc, d in zip(data["scenes"], new_d):
         sc["duration"] = d
         for tx in sc.get("texts", []):
@@ -154,6 +148,14 @@ def snap_to_beats(sb: Storyboard, beats: list[float]) -> Storyboard:
                 tx["end"] = None
             if tx.get("end") is not None and tx["end"] <= tx["start"]:
                 tx["end"] = None
-    total = sum(new_d) - td * (n - 1)
-    data["subtitles"] = [c for c in data.get("subtitles", []) if c["start"] < total]
+    shift_total = sum(new_d) - sum(tds[1:n])
+    data["subtitles"] = [c for c in data.get("subtitles", []) if c["start"] < shift_total]
+    # efekty dźwiękowe przesuwamy razem z cięciem, do którego należały
+    if data.get("sfx"):
+        old_marks = list(starts0) + list(cuts)
+        new_marks = list(starts) + list(new_cuts)
+        for cue in data["sfx"]:
+            j = int(np.argmin([abs(cue["at"] - m) for m in old_marks]))
+            if abs(cue["at"] - old_marks[j]) < 0.6:
+                cue["at"] = round(max(0.0, cue["at"] + new_marks[j] - old_marks[j]), 3)
     return Storyboard.model_validate(data)

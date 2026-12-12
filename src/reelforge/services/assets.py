@@ -132,6 +132,7 @@ def make_thumbnail(asset: Asset) -> Path | None:
 def delete_asset(s: Session, asset: Asset) -> None:
     abs_media(asset.path).unlink(missing_ok=True)
     thumb_path(asset.id).unlink(missing_ok=True)
+    (get_settings().data_dir / "analysis" / f"{asset.id}.json").unlink(missing_ok=True)
     s.delete(asset)
 
 

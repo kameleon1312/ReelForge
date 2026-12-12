@@ -349,6 +349,23 @@
       } catch (e) { st.textContent = e.message; }
       ttsGo.disabled = false;
     });
+    const mg = $("#mg-go");
+    if (mg) {
+      const dur = $("#mg-dur"), en = $("#mg-en");
+      dur.addEventListener("input", () => ($("#mg-dur-v").textContent = dur.value + " s"));
+      en.addEventListener("input", () => ($("#mg-en-v").textContent = en.value + "%"));
+      mg.addEventListener("click", async () => {
+        const out = $("#mg-out");
+        mg.disabled = true;
+        try {
+          const style = document.querySelector("input[name=mg-style]:checked").value;
+          const r = await job("/api/music/generate", { style, duration: +dur.value, energy: +en.value / 100, bpm: $("#mg-bpm").value || null },
+            (m) => (out.innerHTML = `<span class="spin"></span> ${m}`));
+          out.innerHTML = `<div class="row"><b>✓ ${r.message}</b><span class="muted">dodano do biblioteki</span></div><audio controls autoplay src="${r.asset.url}"></audio>`;
+        } catch (e) { out.textContent = e.message; }
+        mg.disabled = false;
+      });
+    }
     document.querySelectorAll("[data-silence]").forEach((b) => b.addEventListener("click", async () => {
       const label = b.textContent; b.disabled = true;
       try {

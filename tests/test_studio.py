@@ -341,6 +341,7 @@ def test_render_with_studio_effects(assets, monkeypatch: pytest.MonkeyPatch) -> 
     from reelforge.services import content as content_svc
 
     speech.save_words(assets["clip"], [Word(text="Dzień", start=0.3, end=0.7), Word(text="dobry", start=0.8, end=1.2)], "test")
+    speech.save_words(assets["voice"], [Word(text="Witaj", start=0.2, end=0.6)], "test")
     spec = {
         "format": "9:16",
         "scenes": [

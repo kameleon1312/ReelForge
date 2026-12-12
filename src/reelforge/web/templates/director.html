@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, content_media, status %}
+{% block title %}Reżyser{% endblock %}
+{% block content %}
+<div class="dir-hero">
+  <h1><span class="grad-text">Reżyser</span> montażu</h1>
+  <p>Wrzuć ujęcia, odpowiedz na kilka pytań - Reżyser obejrzy materiał, wybierze najlepsze momenty, zmontuje je w rytm oryginalnej muzyki skomponowanej pod ten montaż i dobierze przejścia tak, jak zrobiłby to doświadczony montażysta.</p>
+  <div class="dir-steps" id="steps">
+    <span data-step="0" class="on"><b>1</b>Materiał</span>
+    <span data-step="1"><b>2</b>Kierunek</span>
+    <span data-step="2"><b>3</b>Słowa i muzyka</span>
+    <span data-step="3"><b>4</b>Premiera</span>
+  </div>
+</div>
+
+<!-- 1. materiał -->
+<section class="dir-section on" data-sec="0">
+  <div class="card">
+    <div class="card-head"><h2>{{ icon('upload') }} Twoje ujęcia</h2><span class="muted" id="sel-count">Nic nie wybrano</span></div>
+    <div class="drop" id="d-drop">
+      {{ icon('upload') }}
+      <div><b>Przeciągnij klipy i zdjęcia</b> albo kliknij, aby wybrać</div>
+      <small>Najlepiej 5-30 ujęć: detale, ruch, ludzie, produkt w akcji. Kolejność nie ma znaczenia - Reżyser ułoży ją sam.</small>
+      <input type="file" id="d-file" multiple accept="image/*,video/*" hidden>
+    </div>
+    <div id="d-up" class="muted" style="margin:10px 0"></div>
+    <div class="row between" style="margin:14px 0 10px">
+      <h3 style="margin:0">Biblioteka</h3>
+      <div class="row"><button type="button" class="btn sm ghost" id="sel-all">Zaznacz wszystkie</button><button type="button" class="btn sm ghost" id="sel-none">Wyczyść</button></div>
+    </div>
+    <div class="shots" id="shots"></div>
+    <div class="empty" id="shots-empty" hidden>Biblioteka jest pusta - dodaj pierwsze ujęcia powyżej.</div>
+  </div>
+</section>
+
+<!-- 2. kierunek -->
+<section class="dir-section" data-sec="1">
+  <div class="card" id="analysis-card">
+    <div class="card-head"><h2>{{ icon('spark') }} Co widzi Reżyser</h2><div class="palette" id="palette"></div></div>
+    <div class="analysis" id="analysis"></div>
+  </div>
+  <div class="card">
+    <div id="footage-q"></div>
+    <div class="q-block">
+      <h3><span class="q-num">CEL</span> Po co ta rolka? <span class="why">Od celu zależy dramaturgia i to, co jest kulminacją</span></h3>
+      <div class="opts" data-name="goal"></div>
+    </div>
+    <div class="q-block">
+      <h3><span class="q-num">EMOCJA</span> Co widz ma poczuć? <span class="why">Steruje muzyką, przejściami, kolorem i ziarnem</span></h3>
+      <div class="opts" data-name="feeling"></div>
+    </div>
+    <div class="q-block">
+      <h3><span class="q-num">HISTORIA</span> Jak ją opowiadamy?</h3>
+      <div class="opts" data-name="story"></div>
+    </div>
+    <div class="q-block">
+      <h3><span class="q-num">TEMPO</span> Jak szybko tniemy?</h3>
+      <div class="opts" data-name="pace"></div>
+    </div>
+    <div class="q-block grid g3">
+      <div class="field"><label>Długość <span class="hint" id="len-v">15 s</span></label><input type="range" id="len" min="6" max="60" value="15" style="width:100%;accent-color:var(--accent)"><small class="muted" id="len-hint"></small></div>
+      <div class="field"><label>Format</label><div class="opts" data-name="format"></div></div>
+      <div class="field"><label>Warianty <span class="hint">do porównania</span></label><div class="opts" data-name="variants"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. słowa i muzyka -->
+<section class="dir-section" data-sec="2">
+  <div class="grid g2">
+    <div class="card">
+      <h2>{{ icon('wand') }} Słowa na ekranie</h2>
+      <p class="muted">Mniej znaczy lepiej. Haczyk to obietnica, nie slogan - konkret, liczba, detal.</p>
+      <div class="field"><label>Ile tekstu?</label><div class="opts" data-name="text_amount"></div></div>
+      <div class="field"><label>Haczyk <span class="hint">pierwsze 2 sekundy, max ~7 słów</span></label><input type="text" id="hook" maxlength="120" placeholder="Np. 3 minuty do idealnej pianki">
+        <div class="row" style="margin-top:6px"><button type="button" class="btn sm" id="hooks-go">{{ icon('spark') }} Podpowiedz haczyki</button><small class="muted" id="hooks-st"></small></div>
+        <div class="hooks" id="hooks"></div>
+      </div>
+      <div class="field"><label>Komunikat na kulminacji <span class="hint">opcjonalnie</span></label><input type="text" id="message" maxlength="200" placeholder="Np. Ręcznie palona, co tydzień świeża"></div>
+      <div class="field"><label>Wezwanie do działania</label><input type="text" id="cta" maxlength="60" placeholder="Np. Zamów w bio"></div>
+      <label class="check"><input type="checkbox" id="use_ai" checked> Dopracuj brakujące teksty z AI <span class="muted">(bez klisz, w tonie Twojej marki)</span></label>
+    </div>
+    <div class="card">
+      <h2>{{ icon('music') }} Muzyka i obraz</h2>
+      <div class="field"><label>Ścieżka dźwiękowa</label><div class="opts" data-name="music"></div></div>
+      <div class="field" id="style-field"><label>Styl muzyki <span class="hint">utwór powstaje pod ten montaż - drop trafia w kulminację</span></label><div class="opts" data-name="music_style"></div></div>
+      <div class="field" id="lib-field" hidden><label>Utwór z biblioteki</label><select id="music_asset_id"></select></div>
+      <div class="field"><label>Kolor obrazu</label><select id="look"></select></div>
+      <label class="check"><input type="checkbox" id="cinematic_bars"> Kinowe pasy (letterbox)</label>
+      <div class="field" style="margin-top:12px"><label>Czego unikać? <span class="hint">opcjonalnie</span></label><input type="text" id="avoid" maxlength="300" placeholder="Np. bez efektów glitch, bez twarzy klientów"></div>
+      <div class="field"><label>Tytuł roboczy</label><input type="text" id="title" maxlength="120" placeholder="Np. Kawa - jesień"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. premiera -->
+<section class="dir-section" data-sec="3">
+  <div class="progress-wrap" id="progress">
+    <div class="progress-orb"></div>
+    <h2 id="progress-msg">Reżyser pracuje…</h2>
+    <p class="muted">Analiza materiału, plan montażu, kompozycja i render - zwykle 1-3 minuty na wariant.</p>
+    <div class="progress-log" id="progress-log"></div>
+  </div>
+  <div id="results" hidden>
+    <div class="row between" style="margin-bottom:14px"><h2 style="margin:0" id="res-title">Gotowe</h2><button type="button" class="btn" id="again">{{ icon('refresh') }} Nowy montaż z tymi ujęciami</button></div>
+    <div class="variants" id="variants"></div>
+  </div>
+</section>
+
+<div class="dir-bar" id="bar">
+  <button type="button" class="btn ghost" id="back" hidden>← Wstecz</button>
+  <div class="sum" id="sum"></div>
+  <button type="button" class="btn primary lg right" id="next" disabled>Dalej</button>
+</div>
+
+{% if recent %}
+<div class="card" style="margin-top:22px">
+  <div class="card-head"><h2>{{ icon('film') }} Ostatnie montaże Reżysera</h2><a class="link" href="/content">Wszystkie treści →</a></div>
+  <div class="tiles">
+    {% for c in recent %}
+    <a class="tile" href="/content/{{ c.id }}">{{ content_media(c) }}<div class="body"><div class="title">{{ c.title }}</div><div class="meta">{{ status(c.status) }}</div></div></a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script id="boot" type="application/json">{{ boot|safe }}</script>
+<script src="/static/director.js?v={{ version }}"></script>
+{% endblock %}

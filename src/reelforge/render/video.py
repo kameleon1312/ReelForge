@@ -101,10 +101,14 @@ def make_dim_overlay(size: tuple[int, int], strength: float, dest: Path) -> Path
 # --------------------------------------------------------------------------- sceny
 
 
-def _motion_expr(motion: str, frames: int) -> tuple[str, str, str]:
+def _motion_expr(motion: str, frames: int, focus: tuple[float, float] | None = None) -> tuple[str, str, str]:
     p = f"(on/{max(1, frames - 1)})"
     e = f"({p}*{p}*(3-2*{p}))"  # smoothstep
     cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    if focus is not None:  # zoom zmierza do punktu skupienia (np. twarz, produkt), nie do środka kadru
+        fx, fy = focus
+        cx = f"max(0,min(iw-iw/zoom,{_fmt(fx)}*iw-iw/zoom/2))"
+        cy = f"max(0,min(ih-ih/zoom,{_fmt(fy)}*ih-ih/zoom/2))"
     if motion == "zoom_in":
         return f"1+0.14*{e}", cx, cy
     if motion == "zoom_out":
@@ -171,6 +175,88 @@ def _write_concat(entries: list[tuple[Path, float]], dest: Path) -> Path:
     return dest
 
 
+# fragmenty rampy prędkości: (udział w czasie sceny, mnożnik prędkości)
+RAMPS: dict[str, list[tuple[float, float]]] = {
+    "fast_slow": [(0.38, 2.2), (0.62, 0.45)],
+    "slow_fast": [(0.6, 0.45), (0.4, 2.2)],
+    "slow_middle": [(0.3, 2.0), (0.4, 0.4), (0.3, 2.0)],
+}
+
+
+def _speed_chain(speed: float, ramp: str, dur: float, fps: int) -> str:
+    """Łańcuch czasu klipu: stała prędkość albo rampa (szybko -> zwolnienie) z płynnym slow-motion."""
+    smooth = f"framerate=fps={fps}" if speed < 0.95 or ramp != "none" else f"fps={fps}"
+    parts = RAMPS.get(ramp)
+    if not parts:
+        return f"[0:v]setpts=(PTS-STARTPTS)/{_fmt(speed)},{smooth}"
+    k = len(parts)
+    graph = [f"[0:v]setpts=PTS-STARTPTS,split={k}" + "".join(f"[r{i}]" for i in range(k))]
+    t_in = 0.0
+    for i, (share, mult) in enumerate(parts):
+        sp = speed * mult
+        ln = share * dur * sp  # ile sekund materiału zużywa ten fragment
+        graph.append(f"[r{i}]trim=start={_fmt(t_in)}:end={_fmt(t_in + ln + 0.05)},setpts=(PTS-STARTPTS)/{_fmt(sp)}[q{i}]")
+        t_in += ln
+    graph.append("".join(f"[q{i}]" for i in range(k)) + f"concat=n={k}:v=1:a=0[rmp]")
+    return ";".join(graph) + f";[rmp]{smooth}"
+
+
+WHIP_ANGLE = {"whip_left": 0, "whip_right": 0, "whip_up": 90, "whip_down": 90}
+
+
+def _scene_fx(scene: Scene, index: int, sb: Storyboard, W: int, H: int, fps: int) -> str:
+    """Filtry efektów nałożone na tło sceny (przed tekstami - napisy zostają ostre)."""
+    dur = scene.duration
+    chain: list[str] = []
+    into = sb.transition_into(index) if index > 0 else "cut"
+    out_tr = sb.transition_into(index + 1) if index + 1 < len(sb.scenes) else "cut"
+    td_in = sb.cut_duration(index) if index > 0 else 0.0
+    td_out = sb.cut_duration(index + 1) if index + 1 < len(sb.scenes) else 0.0
+
+    zoom_terms = []
+    if "punch_in" in scene.effects or into == "punch":
+        zoom_terms.append("0.2*pow(max(0,1-in_time/0.32),2)")
+    if "zoom_drift" in scene.effects and scene.background.type == "asset":
+        zoom_terms.append(f"0.07*min(1,in_time/{_fmt(dur)})")
+    if zoom_terms:
+        z = "1+" + "+".join(zoom_terms)
+        chain.append(f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}")
+    if "shake" in scene.effects:
+        sw, sh = (int(W * 1.06) // 2) * 2, (int(H * 1.06) // 2) * 2
+        chain.append(
+            f"scale={sw}:{sh},crop={W}:{H}:x='(iw-ow)/2+(iw-ow)/2*0.85*sin(t*61)*exp(-t*4.5)'"
+            f":y='(ih-oh)/2+(ih-oh)/2*0.85*cos(t*47)*exp(-t*4.5)'"
+        )
+    # rozmycie ruchu: koniec sceny przed "whipem" i początek sceny po nim
+    # (kąt, siła, okno) - słabsze rozmycie na rozbiegu, mocne w samym przerzucie
+    windows: list[tuple[int, int, str]] = []
+    if out_tr in WHIP_ANGLE and td_out > 0:
+        a = WHIP_ANGLE[out_tr]
+        windows += [(a, 28, f"between(t,{_fmt(dur - td_out - 0.06)},{_fmt(dur - td_out * 0.5)})"),
+                    (a, 70, f"gte(t,{_fmt(dur - td_out * 0.5)})")]
+    if into in WHIP_ANGLE and td_in > 0:
+        a = WHIP_ANGLE[into]
+        windows += [(a, 70, f"lte(t,{_fmt(td_in * 0.5)})"),
+                    (a, 28, f"between(t,{_fmt(td_in * 0.5)},{_fmt(td_in + 0.06)})")]
+    for angle, radius, en in windows:
+        chain.append(f"dblur=angle={angle}:radius={radius}:enable='{en}'")
+    glitch: list[str] = []
+    if "glitch_in" in scene.effects or into == "glitch":
+        glitch.append(f"lte(t,{_fmt(max(0.16, td_in + 0.08))})")
+    if out_tr == "glitch":
+        glitch.append(f"gte(t,{_fmt(dur - td_out - 0.1)})")
+    for en in glitch:
+        chain.append(f"rgbashift=rh=-24:bh=24:rv=6:enable='{en}'")
+        chain.append(f"noise=alls=38:allf=t:enable='{en}'")
+    if "blur_in" in scene.effects:
+        chain.append("boxblur=24:enable='lte(t,0.12)'")
+        chain.append("boxblur=10:enable='between(t,0.12,0.28)'")
+    if sb.letterbox:
+        bar = int(H * 0.075)
+        chain.append(f"drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill")
+    return ",".join(chain)
+
+
 def render_scene(
     scene: Scene,
     index: int,
@@ -197,7 +283,7 @@ def render_scene(
         asset = resolve(bg.asset_id or "")
         if asset.kind == "video":
             args += ["-ss", _fmt(bg.start), "-stream_loop", "-1", "-i", str(asset.path)]
-            pre = f"[0:v]setpts=(PTS-STARTPTS)/{_fmt(bg.speed)},fps={fps}"
+            pre = _speed_chain(bg.speed, bg.ramp, dur, fps)
             if bg.fit == "contain_blur":
                 sw, shh = max(2, W // 8), max(2, H // 8)
                 filters.append(
@@ -227,7 +313,7 @@ def render_scene(
                 src = workdir / f"{tag}_fit.jpg"
                 canvas.save(src, quality=93)
             args += ["-i", str(src)]
-            z, x, y = _motion_expr(bg.motion, frames)
+            z, x, y = _motion_expr(bg.motion, frames, bg.focus)
             filters.append(
                 f"[0:v]scale={W * PRESCALE}:{H * PRESCALE}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={W * PRESCALE}:{H * PRESCALE},setsar=1,"
@@ -249,6 +335,12 @@ def render_scene(
 
     last = "bg"
     n_in = 1
+
+    # ---- efekty sceny i "połówki" przejść montażysty (rozmycie ruchu, glitch)
+    fx = _scene_fx(scene, index, sb, W, H, fps)
+    if fx:
+        filters.append(f"[bg]{fx},format=rgba[bgfx]")
+        last = "bgfx"
 
     # ---- przyciemnienie
     if scene.dim > 0.01:
@@ -302,7 +394,10 @@ def render_scene(
             filters.append(f"[{last}][{lbl}]overlay=x=0:y={y_expr}:format=auto:enable='{enable}'[o{k}]")
         last, n_in = f"o{k}", n_in + 1
 
-    filters.append(f"[{last}]format=yuv420p[vout]")
+    tail = ""
+    if "flash_in" in scene.effects:
+        tail = ",fade=t=in:st=0:d=0.22:color=white"
+    filters.append(f"[{last}]setsar=1,format=yuv420p{tail}[vout]")
     ffmpeg.run(
         [
             *args,
@@ -341,12 +436,11 @@ def render_scene_audio(scene: Scene, index: int, sb: Storyboard, resolve: AssetR
     if bg.type != "asset" or bg.audio_volume <= 0 or not bg.asset_id:
         return None
     asset = resolve(bg.asset_id)
-    if asset.kind != "video" or not ffmpeg.probe(asset.path).has_audio:
-        return None
+    if asset.kind != "video" or bg.ramp != "none" or not ffmpeg.probe(asset.path).has_audio:
+        return None  # rampa prędkości = dźwięk klipu wyciszony (jak w profesjonalnym montażu)
     dur = scene.duration
-    td = sb.effective_transition
-    fade_in = td if index > 0 else 0.06
-    fade_out = td if index < len(sb.scenes) - 1 else 0.3
+    fade_in = max(0.04, sb.cut_duration(index)) if index > 0 else 0.06
+    fade_out = max(0.04, sb.cut_duration(index + 1)) if index < len(sb.scenes) - 1 else 0.3
     chain = [c for c in (_atempo(bg.speed),) if c]
     chain += [
         "aformat=sample_rates=48000:channel_layouts=stereo",
@@ -391,6 +485,92 @@ def _logo_layer(logo: Path, size: tuple[int, int], workdir: Path) -> Path:
     return dest
 
 
+XFADE_MAP = {
+    "whip_left": "slideleft", "whip_right": "slideright", "whip_up": "slideup", "whip_down": "slidedown",
+    "flash": "fadewhite", "glitch": "pixelize", "leak": "fade", "dip": "fadeblack",
+}
+
+
+def xfade_name(tr: str) -> str:
+    return XFADE_MAP.get(tr, tr)
+
+
+def make_light_leak(size: tuple[int, int], brand: BrandKit, dest: Path) -> Path:
+    """Ciepły "wyciek światła" jak na kliszy: rozmyte plamy pomarańczu, różu i akcentu marki.
+
+    Obraz jest 1,6x szerszy od kadru i wygasa do przezroczystości na brzegach - przesuwany po kadrze
+    nie pokazuje krawędzi.
+    """
+    w, h = size
+    lw = int(w * 1.6)
+    sw, sh = lw // 4, h // 4
+    img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    blobs = [((255, 140, 40), 0.32, 0.38, 0.17, 150), ((255, 70, 100), 0.55, 0.2, 0.14, 120),
+             ((*hex_to_rgb(brand.accent_color),), 0.68, 0.66, 0.13, 105), ((255, 215, 150), 0.45, 0.78, 0.12, 135)]
+    for col, cx, cy, r, a in blobs:
+        rr = r * sw
+        d.ellipse((cx * sw - rr, cy * sh - rr * 2.2, cx * sw + rr, cy * sh + rr * 2.2), fill=(*col, a))
+    img = img.filter(ImageFilter.GaussianBlur(sw // 12))
+    # wygaszenie alfy ku brzegom (bez twardych krawędzi)
+    mask = Image.new("L", (sw, 1))
+    mp = mask.load()
+    for x in range(sw):
+        u = x / (sw - 1)
+        mp[x, 0] = int(255 * min(1.0, u / 0.22, (1 - u) / 0.22))
+    mask = mask.resize((sw, sh))
+    alpha = Image.composite(img.getchannel("A"), Image.new("L", (sw, sh), 0), mask)
+    img.putalpha(alpha)
+    img.resize((lw, h), Image.Resampling.BICUBIC).save(dest)
+    return dest
+
+
+# przejście -> efekt dźwiękowy (automatyczny sound design)
+TRANSITION_SFX: dict[str, tuple[str, float]] = {
+    "whip_left": ("whoosh", 0.75), "whip_right": ("whoosh", 0.75), "whip_up": ("whoosh", 0.75), "whip_down": ("whoosh", 0.75),
+    "flash": ("hit", 0.6), "punch": ("impact", 0.7), "glitch": ("glitch", 0.55), "leak": ("swell", 0.45), "dip": ("swell", 0.4),
+    "slideleft": ("whoosh", 0.4), "slideright": ("whoosh", 0.4), "slideup": ("whoosh", 0.4), "slidedown": ("whoosh", 0.4),
+    "smoothleft": ("whoosh", 0.35), "smoothright": ("whoosh", 0.35), "zoomin": ("whoosh", 0.4),
+}
+EFFECT_SFX: dict[str, tuple[str, float]] = {"shake": ("impact", 0.6), "punch_in": ("hit", 0.45), "glitch_in": ("glitch", 0.45)}
+
+
+def sound_cues(sb: Storyboard) -> list[tuple[str, float, float]]:
+    """Lista (rodzaj, moment akcentu, głośność): ręczne efekty + automatyczne pod przejścia i efekty scen."""
+    cues = [(c.kind, c.at, c.volume) for c in sb.sfx]
+    if sb.auto_sfx:
+        cut_t = sb.cut_times()
+        starts = sb.scene_starts()
+        for i in range(1, len(sb.scenes)):
+            m = TRANSITION_SFX.get(sb.transition_into(i))
+            if m:
+                cues.append((m[0], cut_t[i - 1], m[1]))
+        for i, sc in enumerate(sb.scenes):
+            for e in sc.effects:
+                if e in EFFECT_SFX and not (i > 0 and sb.transition_into(i) in ("punch", "glitch")):
+                    cues.append((EFFECT_SFX[e][0], starts[i] + 0.02, EFFECT_SFX[e][1]))
+    total = sb.total_duration
+    # bez dublowania efektów w tym samym miejscu
+    out: list[tuple[str, float, float]] = []
+    for kind, at, vol in sorted(cues, key=lambda c: c[1]):
+        if 0 <= at < total and not any(abs(at - o[1]) < 0.12 and o[0] == kind for o in out):
+            out.append((kind, at, vol))
+    return out[:80]
+
+
+def render_sfx_files(cues: list[tuple[str, float, float]], workdir: Path) -> list[tuple[Path, float, float, float]]:
+    """Pliki WAV efektów: (plik, opóźnienie startu, ile uciąć z początku, głośność)."""
+    from .sound import sfx, write_wav
+
+    out = []
+    for k, (kind, at, vol) in enumerate(cues):
+        data, peak = sfx(kind, seed=k)
+        path = write_wav(workdir / f"sfx_{k:02d}_{kind}.wav", data)
+        start = at - peak
+        out.append((path, max(0.0, start), max(0.0, -start), vol * 0.6))
+    return out
+
+
 def render_storyboard(
     sb: Storyboard,
     brand: BrandKit,
@@ -427,28 +607,55 @@ def render_storyboard(
             scene_audio.append((i, wav))
 
     total = sb.total_duration
-    td = sb.effective_transition
+    starts = sb.scene_starts()
     args: list[str] = []
     for seg in segments:
         args += ["-i", str(seg)]
     n_in = len(segments)
     f: list[str] = []
 
-    if len(segments) == 1:
-        f.append("[0:v]null[vx]")
-    elif td == 0:
-        f.append("".join(f"[{i}:v]" for i in range(len(segments))) + f"concat=n={len(segments)}:v=1:a=0[vx]")
-    else:
-        prev = "0:v"
-        offset = 0.0
-        for i in range(1, len(segments)):
-            offset += sb.scenes[i - 1].duration - td
-            lbl = "vx" if i == len(segments) - 1 else f"x{i}"
+    # każde cięcie osobno: twarde (concat) albo przejście (xfade) o własnej długości
+    for i in range(len(segments)):
+        f.append(f"[{i}:v]setsar=1,settb=AVTB[sg{i}]")
+    prev = "sg0"
+    for i in range(1, len(segments)):
+        tr, td = sb.transition_into(i), sb.cut_duration(i)
+        lbl = f"x{i}"
+        if td <= 0:
+            f.append(f"[{prev}][sg{i}]concat=n=2:v=1:a=0,settb=AVTB[{lbl}]")
+        else:
             f.append(
-                f"[{prev}][{i}:v]xfade=transition={sb.transition}:duration={_fmt(td)}:offset={_fmt(offset)}[{lbl}]"
+                f"[{prev}][sg{i}]xfade=transition={xfade_name(tr)}:duration={_fmt(td)}:offset={_fmt(starts[i])},settb=AVTB[{lbl}]"
             )
-            prev = lbl
+        prev = lbl
+    f.append(f"[{prev}]null[vx]")
     last = "vx"
+
+    # "wyciek światła" na przejściach typu leak
+    leaks = [i for i in range(1, len(segments)) if sb.transition_into(i) == "leak"]
+    if leaks:
+        leak_png = make_light_leak((W, H), brand, workdir / "leak.png")
+        for k, i in enumerate(leaks):
+            win = max(0.7, sb.cut_duration(i) + 0.5)
+            st = max(0.0, sb.cut_times()[i - 1] - win / 2)
+            args += ["-loop", "1", "-framerate", str(fps), "-t", _fmt(win), "-i", str(leak_png)]
+            f.append(
+                f"[{n_in}:v]format=rgba,fade=t=in:st=0:d={_fmt(win * 0.45)}:alpha=1,"
+                f"fade=t=out:st={_fmt(win * 0.55)}:d={_fmt(win * 0.45)}:alpha=1,setpts=PTS+{_fmt(st)}/TB[lk{k}]"
+            )
+            # obraz 1,6x szerszy od kadru przejeżdża z lewej na prawą
+            f.append(
+                f"[{last}][lk{k}]overlay=x='-0.6*W+0.6*W*(t-{_fmt(st)})/{_fmt(win)}':y=0:format=auto:eof_action=pass[vk{k}]"
+            )
+            last, n_in = f"vk{k}", n_in + 1
+        if sb.letterbox:  # pasy kinowe zawsze na wierzchu
+            bar = int(H * 0.075)
+            f.append(f"[{last}]drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[vlb]")
+            last = "vlb"
+
+    if sb.grain > 0:
+        f.append(f"[{last}]noise=alls={int(5 + sb.grain * 20)}:allf=t+u[vg]")
+        last = "vg"
 
     subs = _subtitle_track(sb, brand, workdir, total)
     if subs:
@@ -499,7 +706,6 @@ def render_storyboard(
         vo_lbl, n_in = "vo", n_in + 1
 
     # oryginalny dźwięk klipów - każdy w swoim miejscu osi czasu
-    starts = sb.scene_starts()
     clip_lbls = []
     for i, wav in scene_audio:
         ms = int(round(starts[i] * 1000))
@@ -521,15 +727,37 @@ def render_storyboard(
     if music_lbl and voice_lbl:
         f.append(f"[{voice_lbl}]asplit=2[vo1][vo2]")
         f.append("[mus][vo1]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]")
-        f.append("[duck][vo2]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
+        f.append("[duck][vo2]amix=inputs=2:normalize=0:duration=first[premix]")
     elif music_lbl:
-        f.append("[mus]alimiter=limit=0.95[aout]")
+        f.append("[mus]anull[premix]")
     elif voice_lbl:
-        f.append(f"[{voice_lbl}]alimiter=limit=0.95[aout]")
+        f.append(f"[{voice_lbl}]anull[premix]")
     else:
         args += ["-f", "lavfi", "-t", _fmt(total), "-i", "anullsrc=r=48000:cl=stereo"]
-        f.append(f"[{n_in}:a]anull[aout]")
+        f.append(f"[{n_in}:a]anull[premix]")
         n_in += 1
+
+    # sound design: efekty dźwiękowe wyrównane akcentem do cięć
+    cues = sound_cues(sb)
+    sfx_lbls: list[str] = []
+    if cues:
+        say("Dodaję efekty dźwiękowe")
+        for k, (path, delay, trim, vol) in enumerate(render_sfx_files(cues, workdir)):
+            args += ["-i", str(path)]
+            ms = int(round(delay * 1000))
+            f.append(
+                f"[{n_in}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=start={_fmt(trim)},"
+                f"asetpts=PTS-STARTPTS,volume={_fmt(vol)},adelay={ms}|{ms}[fx{k}]"
+            )
+            sfx_lbls.append(f"fx{k}")
+            n_in += 1
+    if sfx_lbls:
+        f.append(
+            "[premix]" + "".join(f"[{x}]" for x in sfx_lbls)
+            + f"amix=inputs={len(sfx_lbls) + 1}:normalize=0:duration=first,alimiter=limit=0.95[aout]"
+        )
+    else:
+        f.append("[premix]alimiter=limit=0.95[aout]")
 
     say("Kodowanie końcowe")
     ffmpeg.run(

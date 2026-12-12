@@ -659,8 +659,10 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             brand = load_brand(s)
             from ..services import voice
 
+            from ..render.music import STYLES
+
             return render(request, "library.html", items=items, kind=kind, brand=brand, voices=voice.VOICES,
-                          default_voice=settings.tts_voice)
+                          default_voice=settings.tts_voice, music_styles=list(STYLES.items()))
 
     @app.post("/library/upload")
     async def library_upload(request: Request, files: list[UploadFile] = File(...), description: str = Form("")) -> Response:
@@ -1132,4 +1134,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
     from .studio_routes import register as register_studio
 
     register_studio(app, render, flash)
+    from .director_routes import register as register_director
+
+    register_director(app, render)
     return app

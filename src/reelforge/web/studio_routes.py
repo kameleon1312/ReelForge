@@ -37,10 +37,17 @@ MOTION_LABELS = {
     "pan_up": "W górę", "pan_down": "W dół", "none": "Bez ruchu",
 }
 TRANSITION_LABELS = {
-    "fade": "Przenikanie", "fadeblack": "Przez czerń", "slideleft": "Przesunięcie w lewo", "slideright": "Przesunięcie w prawo",
-    "slideup": "Przesunięcie w górę", "wipeleft": "Wycieranie", "circleopen": "Koło", "smoothleft": "Płynne w lewo",
-    "zoomin": "Zoom", "none": "Cięcie",
+    "cut": "Cięcie (twarde)", "punch": "Cięcie z uderzeniem", "whip_left": "Whip pan w lewo", "whip_right": "Whip pan w prawo",
+    "whip_up": "Whip pan w górę", "whip_down": "Whip pan w dół", "flash": "Błysk", "glitch": "Glitch", "leak": "Light leak",
+    "dip": "Przez czerń (miękko)", "fade": "Przenikanie", "dissolve": "Rozpuszczenie", "fadeblack": "Przez czerń",
+    "fadewhite": "Przez biel", "slideleft": "Przesunięcie w lewo", "slideright": "Przesunięcie w prawo",
+    "slideup": "Przesunięcie w górę", "slidedown": "Przesunięcie w dół", "smoothleft": "Płynne w lewo",
+    "smoothright": "Płynne w prawo", "wipeleft": "Wycieranie", "circleopen": "Koło", "radial": "Radialne",
+    "zoomin": "Zoom", "pixelize": "Pikselizacja", "hblur": "Rozmycie", "none": "Brak (cięcie)",
 }
+EFFECT_LABELS = {"punch_in": "Uderzenie zoomu", "shake": "Wstrząs", "flash_in": "Błysk na wejściu", "glitch_in": "Glitch na wejściu",
+                 "zoom_drift": "Powolny najazd", "blur_in": "Wyostrzenie"}
+RAMP_LABELS = {"none": "Bez rampy", "fast_slow": "Szybko → zwolnienie", "slow_fast": "Zwolnienie → szybko", "slow_middle": "Zwolnienie w środku"}
 FIT_LABELS = {"cover": "Wypełnij kadr", "contain_blur": "Całość na rozmytym tle", "contain": "Całość z pasami"}
 SUB_STYLE_LABELS = {"karaoke": "Karaoke (podświetlane słowo)", "bold": "Bold (duże słowa)", "classic": "Klasyczne"}
 
@@ -107,6 +114,7 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[
                     "positions": [[k, POSITION_LABELS[k]] for k in POSITIONS],
                     "animations": list(ANIMATION_LABELS.items()), "motions": list(MOTION_LABELS.items()),
                     "transitions": list(TRANSITION_LABELS.items()), "fits": list(FIT_LABELS.items()),
+                    "effects": list(EFFECT_LABELS.items()), "ramps": list(RAMP_LABELS.items()),
                     "looks": list(LOOK_LABELS.items()), "subStyles": list(SUB_STYLE_LABELS.items()),
                     "voices": voice.VOICES, "defaultVoice": get_settings().tts_voice,
                     "formats": list(FORMATS),
