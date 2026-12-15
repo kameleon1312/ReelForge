@@ -113,6 +113,8 @@ def check_compat(item: ContentItem, account: Account) -> None:
             raise PublishError("Wideo musi mieć co najmniej 3 sekundy")
         if account.platform == "instagram" and item.duration > 900:
             raise PublishError("Rolka Instagram może mieć maksymalnie 15 minut")
+        if account.platform == "facebook" and (item.spec or {}).get("format", "9:16") != "9:16":
+            raise PublishError("Rolki na Facebooku muszą mieć format 9:16 - zmień format filmu w edytorze i wyrenderuj ponownie")
     if item.kind == "story" and item.duration and item.duration > 60:
         raise PublishError("Relacja wideo może trwać maksymalnie 60 sekund")
 

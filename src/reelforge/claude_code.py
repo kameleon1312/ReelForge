@@ -29,16 +29,19 @@ na Instagram, TikTok i Facebook. Wszystko działa lokalnie, bez klucza API.
    i ton, zapisz przez `update_brand`.
 2. Materiał: `import_files`, potem `analyze_footage` (energia, ostrość, ruch kamery) albo `view_asset`.
 3. Montaż:
-   - z wielu ujęć: `direct_reel` (Reżyser - haczyk, kulminacja na dropie, cięcia na beat, muzyka komponowana pod montaż),
-   - precyzyjnie: `create_video` ze scenariuszem (sceny, teksty, przejścia, efekty, napisy, muzyka),
+   - z wielu ujęć: `direct_reel` (Reżyser - haczyk, kulminacja na dropie, cięcia na beat, muzyka komponowana pod montaż);
+     klimat ustawia `edit_style` (viral, cinematic, luxury, product, street, retro… - opisy: `list_styles`),
+   - gotowy film w innym stylu: `restyle_video` (`as_copy: true` = druga wersja do porównania),
+   - precyzyjnie: `create_video` ze scenariuszem (sceny, teksty, przejścia, efekty, napisy, muzyka; klucze: `list_styles`),
    - posty i karuzele: `create_graphics`.
-4. Głos i napisy: `generate_voiceover` (voice `auto` = polski głos offline), `auto_subtitles` (karaoke/bold),
-   `remove_silence` dla nagrań mówionych, `compose_music` dla muzyki bez licencji.
+4. Głos i napisy: `generate_voiceover` (voice `auto` = polski głos offline), `auto_subtitles` (viral/karaoke/bold…),
+   `remove_silence` dla nagrań mówionych, `compose_music` dla oryginalnej muzyki.
 5. Oceń podgląd (obraz w wyniku narzędzia, pliki w polu `pliki` możesz obejrzeć narzędziem Read),
    popraw przez `update_content`. Teksty, haczyki i opisy piszesz sam - konkretnie, bez klisz.
 6. Opis posta: `set_captions`. Publikacja tylko na wyraźną prośbę: `schedule_publication`
    (wysyła ją aplikacja ReelForge - musi być uruchomiona o czasie publikacji).
 7. Ręczne poprawki na timeline: `open_in_app` z `editor: true`.
+8. Usuwanie z biblioteki i treści: `delete_items` - tylko na prośbę użytkownika, najpierw lista, potem `confirm: true`.
 """
 
 

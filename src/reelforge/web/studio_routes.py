@@ -17,40 +17,15 @@ from ..brand import load_brand
 from ..config import get_settings
 from ..db import Asset, ContentItem, session_scope
 from ..render import ffmpeg
-from ..render.looks import LOOK_LABELS
 from ..render.preview import render_frame
-from ..render.storyboard import FORMATS, Storyboard
-from ..render.text import POSITIONS, STYLE_NAMES
+from ..render.video import BEAT_EFFECTS, music_beats
+from ..render import typo
+from ..render.storyboard import Storyboard
 from ..services import content as content_svc
 from ..services import jobs, speech, voice
-from ..services.assets import AssetError, logo_path
+from ..services.assets import AssetError, logo_path, resolver
 from ..storage import abs_media
-
-STYLE_LABELS = {
-    "hook": "Haczyk (paski)", "title": "Tytuł", "body": "Tekst w panelu", "caption": "Napis z obrysem",
-    "price": "Cena", "cta": "Przycisk CTA", "badge": "Etykieta", "small": "Mały tekst",
-}
-POSITION_LABELS = {"top": "Góra", "upper": "Wyżej", "center": "Środek", "lower": "Niżej", "bottom": "Dół"}
-ANIMATION_LABELS = {"pop": "Wyskok", "slide_up": "Wjazd z dołu", "fade": "Pojawienie", "typewriter": "Maszyna do pisania", "none": "Brak"}
-MOTION_LABELS = {
-    "zoom_in": "Przybliżenie", "zoom_out": "Oddalenie", "pan_left": "W lewo", "pan_right": "W prawo",
-    "pan_up": "W górę", "pan_down": "W dół", "none": "Bez ruchu",
-}
-TRANSITION_LABELS = {
-    "cut": "Cięcie (twarde)", "punch": "Cięcie z uderzeniem", "whip_left": "Whip pan w lewo", "whip_right": "Whip pan w prawo",
-    "whip_up": "Whip pan w górę", "whip_down": "Whip pan w dół", "flash": "Błysk", "glitch": "Glitch", "leak": "Light leak",
-    "dip": "Przez czerń (miękko)", "fade": "Przenikanie", "dissolve": "Rozpuszczenie", "fadeblack": "Przez czerń",
-    "fadewhite": "Przez biel", "slideleft": "Przesunięcie w lewo", "slideright": "Przesunięcie w prawo",
-    "slideup": "Przesunięcie w górę", "slidedown": "Przesunięcie w dół", "smoothleft": "Płynne w lewo",
-    "smoothright": "Płynne w prawo", "wipeleft": "Wycieranie", "circleopen": "Koło", "radial": "Radialne",
-    "zoomin": "Zoom", "pixelize": "Pikselizacja", "hblur": "Rozmycie", "none": "Brak (cięcie)",
-}
-EFFECT_LABELS = {"punch_in": "Uderzenie zoomu", "shake": "Wstrząs", "flash_in": "Błysk na wejściu", "glitch_in": "Glitch na wejściu",
-                 "zoom_drift": "Powolny najazd", "blur_in": "Wyostrzenie"}
-RAMP_LABELS = {"none": "Bez rampy", "fast_slow": "Szybko → zwolnienie", "slow_fast": "Zwolnienie → szybko", "slow_middle": "Zwolnienie w środku"}
-FIT_LABELS = {"cover": "Wypełnij kadr", "contain_blur": "Całość na rozmytym tle", "contain": "Całość z pasami"}
-SUB_STYLE_LABELS = {"karaoke": "Karaoke (podświetlane słowo)", "bold": "Bold (duże słowa)", "classic": "Klasyczne"}
-
+from . import fx_routes
 
 def _asset_json(a: Asset) -> dict[str, Any]:
     return {
@@ -93,6 +68,25 @@ def _frame_resolver(s: Any) -> Callable[[str, float], Image.Image | None]:
     return frame_of
 
 
+def _beats(s: Any, sb: Storyboard) -> list[float]:
+    """Rytm muzyki dla podglądu (z pamięci podręcznej) - efekty "na beat" widać już w edytorze."""
+    uses_beat = any(BEAT_EFFECTS & set(sc.effects) for sc in sb.scenes) or any(t.loop == "beat" for sc in sb.scenes for t in sc.texts)
+    if not (uses_beat and sb.music):
+        return []
+    key = (sb.music.asset_id, round(sb.music.start, 2), round(sb.total_duration))
+    if key not in _beat_cache:
+        if len(_beat_cache) > 32:
+            _beat_cache.clear()
+        try:
+            _beat_cache[key] = music_beats(sb, resolver(s))
+        except (AssetError, ffmpeg.RenderError):
+            _beat_cache[key] = []
+    return _beat_cache[key]
+
+
+_beat_cache: dict[tuple[str, float, int], list[float]] = {}
+
+
 def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[..., None]) -> None:
     @app.get("/content/{cid}/editor", response_class=HTMLResponse)
     def editor(request: Request, cid: str) -> Response:
@@ -105,19 +99,14 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[
                 return RedirectResponse(f"/content/{cid}", status_code=303)
             assets = [_asset_json(a) for a in s.scalars(select(Asset).order_by(Asset.created_at.desc())).all()]
             brand = load_brand(s)
+            spec, healed = content_svc.heal_spec(s, c.spec)
             boot = {
-                "id": c.id, "title": c.title, "kind": c.kind, "status": c.status, "spec": c.spec,
+                "id": c.id, "title": c.title, "kind": c.kind, "status": c.status, "spec": spec, "healed": healed,
                 "video": f"/media/{c.outputs[0]}" if c.outputs else "", "assets": assets,
                 "brand": {"primary": brand.primary_color, "secondary": brand.secondary_color, "accent": brand.accent_color, "dark": brand.dark_color},
                 "options": {
-                    "styles": [[k, STYLE_LABELS.get(k, k)] for k in STYLE_NAMES],
-                    "positions": [[k, POSITION_LABELS[k]] for k in POSITIONS],
-                    "animations": list(ANIMATION_LABELS.items()), "motions": list(MOTION_LABELS.items()),
-                    "transitions": list(TRANSITION_LABELS.items()), "fits": list(FIT_LABELS.items()),
-                    "effects": list(EFFECT_LABELS.items()), "ramps": list(RAMP_LABELS.items()),
-                    "looks": list(LOOK_LABELS.items()), "subStyles": list(SUB_STYLE_LABELS.items()),
+                    **fx_routes.options(),
                     "voices": voice.voice_options(), "defaultVoice": get_settings().tts_voice,
-                    "formats": list(FORMATS),
                 },
                 "features": {"speech": speech.available(), "tts": voice.available(), "ffmpeg": ffmpeg.available()},
             }
@@ -160,7 +149,7 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[
         def work() -> bytes:
             with session_scope() as s:
                 brand = load_brand(s)
-                img = render_frame(sb, scene, t, brand, _frame_resolver(s), logo_path(s, brand), width=int(body.get("width", 540)))
+                img = render_frame(sb, scene, t, brand, _frame_resolver(s), logo_path(s, brand), width=int(body.get("width", 540)), beats=_beats(s, sb))
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=84)
             return buf.getvalue()
@@ -281,13 +270,13 @@ def register(app: FastAPI, render: Callable[..., HTMLResponse], flash: Callable[
                     t += d
                 hook = str(body.get("hook", "")).strip()
                 if hook:
-                    scenes[0]["texts"].append({"text": hook[:90], "style": "hook", "position": "upper", "animation": "pop",
+                    scenes[0]["texts"].append({"text": hook[:90], "style": "hook", "position": "upper", "preset": "viral",
                                                "start": 0, "end": min(3.0, scenes[0]["duration"])})
                 sub_style = str(body.get("sub_style", "karaoke"))
                 spec: dict[str, Any] = {
                     "format": "9:16", "scenes": scenes, "transition": "none", "look": str(body.get("look", "none")),
-                    "progress_bar": bool(body.get("progress_bar")),
-                    "subtitle_style": sub_style if sub_style in ("karaoke", "bold", "classic") else "karaoke",
+                    "progress_bar": bool(body.get("progress_bar")), "auto_grade": 0.5,
+                    "subtitle_style": sub_style if sub_style in typo.SUBTITLE_STYLES else "karaoke",
                 }
                 if body.get("music"):
                     spec["music"] = {"asset_id": str(body["music"]), "volume": 0.6}

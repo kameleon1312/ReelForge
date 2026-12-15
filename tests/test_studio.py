@@ -13,7 +13,7 @@ from PIL import Image
 
 from reelforge import config, db
 from reelforge.brand import BrandKit
-from reelforge.render import beats, ffmpeg, subtitles
+from reelforge.render import beats, ffmpeg, subtitles, typo
 from reelforge.render.preview import fit_canvas, render_frame
 from reelforge.render.storyboard import Storyboard, SubtitleCue, Word
 from reelforge.services import editing, speech
@@ -39,7 +39,7 @@ def test_new_storyboard_fields_and_defaults() -> None:
     with pytest.raises(ValueError):
         Storyboard.model_validate({"scenes": [{"duration": 3, "background": {"speed": 8}}]})
     with pytest.raises(ValueError):
-        Storyboard.model_validate({"scenes": [{"duration": 3}], "look": "neon"})
+        Storyboard.model_validate({"scenes": [{"duration": 3}], "look": "nieistniejacy"})
 
 
 # --------------------------------------------------------------------------- rytm
@@ -96,24 +96,25 @@ def test_cue_words_distributed_without_timings() -> None:
     assert ws[0].start == 1.0 and abs(ws[-1].end - 2.5) < 1e-6
 
 
-@pytest.mark.parametrize("style", ["classic", "karaoke", "bold"])
-def test_subtitle_track_covers_whole_video(style: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("style", list(typo.SUBTITLE_STYLES))
+def test_subtitles_visible_only_when_spoken(style: str) -> None:
     sb = _sb(subtitle_style=style, subtitles=[
         {"text": "Pierwszy napis tutaj", "start": 0.2, "end": 1.6},
         {"text": "Drugi", "start": 2.0, "end": 3.0, "words": [{"text": "Drugi", "start": 2.1, "end": 2.6}]},
     ])
-    total = sb.total_duration
-    entries = subtitles.build_track(sb, BrandKit(), tmp_path, total)
-    assert abs(sum(d for _, d in entries) - total) < 1e-6
-    assert all(d > 0 for _, d in entries)
-    frames = {p for p, _ in entries}
-    assert len(frames) >= (2 if style == "classic" else 3)
-    img = Image.open(entries[1][0])
-    assert img.size == sb.size and img.getchannel("A").getbbox() is not None
+    track = typo.SubtitleTrack(sb, BrandKit(), sb.size)
+
+    def ink(t: float) -> int:
+        frame = np.full((sb.size[1], sb.size[0], 3), 90, np.uint8)
+        track.draw(frame, t)
+        return int((np.abs(frame.astype(int) - 90).max(axis=2) > 40).sum())
+
+    assert ink(1.2) > 2000 and ink(2.4) > 1000
+    assert ink(0.0) == 0 and ink(3.6) == 0
 
 
 def test_highlight_color_avoids_pale_accent() -> None:
-    assert subtitles.highlight_color(BrandKit(accent_color="#FFFFFF", primary_color="#FF3D6E")) == (255, 61, 110)
+    assert typo.vivid_accent(BrandKit(accent_color="#FFFFFF", primary_color="#FF3D6E")).upper() == "#FF3D6E"
 
 
 # --------------------------------------------------------------------------- podgląd

@@ -1,6 +1,6 @@
 """ReelForge - agent AI do produkcji i publikacji treści social media."""
 
-__version__ = "3.1.0"
+__version__ = "4.0.0"
 
 from .netssl import use_system_certificates as _use_system_certificates
 

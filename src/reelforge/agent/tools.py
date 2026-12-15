@@ -597,6 +597,96 @@ def compose_music(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
         })
 
 
+def list_styles(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    """Katalog możliwości montażu: klucz -> nazwa. Bez parametru zwraca style montażu i listę sekcji."""
+    from ..render import fonts, music as composer
+    from ..services import editstyles
+    from ..web.fx_routes import options
+
+    o = options()
+    grp = {"transitions": "transitionGroups", "effects": "effectGroups"}
+
+    def rows(key: str) -> Any:
+        if key == "presets":
+            return {k: {"nazwa": v["label"], "czcionka": v["font"], "efekt": v["effect"], "animacja": v["animation"]} for k, v in o["presets"].items()}
+        if key in grp:
+            return {label: {r[0]: r[1] for r in o[key] if r[2] == g} for g, label in o[grp[key]]}
+        return {r[0]: r[1] for r in o[key]}
+
+    sections: dict[str, Callable[[], Any]] = {
+        "style_montazu": lambda: {e["key"]: f"{e['label']} - {e['hint']}" for e in editstyles.options()},
+        "przejscia": lambda: rows("transitions"), "efekty": lambda: rows("effects"), "filtry": lambda: rows("looks"),
+        "ruch_kamery": lambda: rows("motions"), "kadry": lambda: rows("fits"), "rampy_predkosci": lambda: rows("ramps"),
+        "style_tekstu": lambda: rows("presets"), "czcionki": lambda: {f["key"]: f"{f['label']} ({f['category']})" for f in fonts.options(system=False)},
+        "animacje_wejscia": lambda: rows("animations"), "animacje_wyjscia": lambda: rows("outs"), "ruch_tekstu": lambda: rows("loops"),
+        "efekty_liter": lambda: rows("textEffects"), "tla_tekstu": lambda: rows("boxes"), "napisy": lambda: rows("subStyles"),
+        "dzwieki": lambda: rows("sfx"), "muzyka": lambda: {k: s.label for k, s in composer.STYLES.items()},
+    }
+    want = inp.get("sections") or []
+    unknown = [k for k in want if k not in sections]
+    if unknown:
+        raise ToolError(f"Nieznane sekcje: {', '.join(unknown)}. Dostępne: {', '.join(sections)}")
+    if not want:
+        return ToolOutput.text({"style_montazu": sections["style_montazu"](), "pozostale_sekcje": [k for k in sections if k != "style_montazu"]})
+    return ToolOutput.text({k: sections[k]() for k in want})
+
+
+def restyle_video(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    from ..services import editstyles
+
+    key = inp["edit_style"]
+    if key not in editstyles.EDIT_STYLES:
+        raise ToolError(f"Styl montażu: {', '.join(editstyles.EDIT_STYLES)}")
+    cid = inp["content_id"]
+    with session_scope() as s:
+        item = s.get(ContentItem, cid)
+        if item is None:
+            raise ToolError(f"Brak treści {cid}")
+        if content_svc.spec_type(item.kind, item.spec) != "video":
+            raise ToolError("Styl montażu można nałożyć tylko na wideo")
+        spec = editstyles.restyle(item.spec, key, int(inp.get("seed") or 1))
+        try:
+            if inp.get("as_copy"):
+                item = content_svc.create(s, item.kind, f"{item.title} · {editstyles.EDIT_STYLES[key].label}", spec, brief=item.brief or "", created_by="agent")
+                cid = item.id
+            else:
+                content_svc.update_spec(s, item, spec)
+        except content_svc.ContentError as exc:
+            raise ToolError(str(exc)) from exc
+    return _render_and_report(ctx, cid)
+
+
+def delete_items(ctx: ToolContext, inp: dict[str, Any]) -> ToolOutput:
+    """Usuwa pliki z biblioteki i/lub treści. Bez confirm=true tylko pokazuje, co by zniknęło."""
+    from ..services import assets as assets_svc
+
+    aids, cids = list(dict.fromkeys(inp.get("asset_ids") or [])), list(dict.fromkeys(inp.get("content_ids") or []))
+    if not aids and not cids:
+        raise ToolError("Podaj asset_ids lub content_ids")
+    with session_scope() as s:
+        used = assets_svc.usage(s, aids)
+        files = [a for a in (s.get(Asset, i) for i in aids) if a is not None]
+        items = [c for c in (s.get(ContentItem, i) for i in cids) if c is not None]
+        report: dict[str, Any] = {
+            "pliki": [{"id": a.id, "nazwa": a.filename, "uzywany_w": used.get(a.id, [])} for a in files],
+            "tresci": [{"id": c.id, "tytul": c.title, "status": c.status, "publikacje": len(c.publications)} for c in items],
+            "nie_znaleziono": [i for i in aids if s.get(Asset, i) is None] + [i for i in cids if s.get(ContentItem, i) is None],
+        }
+        if inp.get("confirm") is not True:
+            return ToolOutput.text({"usunieto": False, "do_usuniecia": report,
+                                    "next": "Pokaż użytkownikowi tę listę. Po jego wyraźnej zgodzie wywołaj ponownie z confirm=true. Tego nie da się cofnąć."})
+        errors, gone = [], 0
+        for c in items:
+            why = content_svc.blocked_delete(c)
+            if why:
+                errors.append(why)
+            else:
+                content_svc.delete(s, c)
+                gone += 1
+        n, freed, errs = assets_svc.delete_many(s, aids)
+        return ToolOutput.text({"usunieto": {"pliki": n, "tresci": gone}, "pozycje": report, "zwolniono_mb": round(freed / 1e6, 1), "bledy": errors + errs})
+
+
 # --------------------------------------------------------------------------- definicje
 
 
@@ -607,6 +697,9 @@ def _schema(model: Any) -> dict[str, Any]:
 
 
 def tool_definitions() -> list[dict[str, Any]]:
+    from ..render.music import STYLES as MUSIC_STYLES
+    from ..services.editstyles import EDIT_STYLES
+
     sb = _schema(Storyboard)
     gs = _schema(GraphicSpec)
     tools: list[dict[str, Any]] = [
@@ -617,7 +710,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "update_brand",
-            "description": "Aktualizuje wybrane pola profilu marki (name, handle, website, industry, offer, audience, tone, language, cta_default, hashtags_core, banned_words, notes, primary_color, secondary_color, accent_color, text_color, dark_color, watermark, logo_asset_id). Używaj, gdy użytkownik poda nowe informacje o marce.",
+            "description": "Aktualizuje wybrane pola profilu marki (font - klucz czcionki używanej we wszystkich filmach; name, handle, website, industry, offer, audience, tone, language, cta_default, hashtags_core, banned_words, notes, primary_color, secondary_color, accent_color, text_color, dark_color, watermark, logo_asset_id). Używaj, gdy użytkownik poda nowe informacje o marce.",
             "input_schema": {
                 "type": "object",
                 "properties": {"fields": {"type": "object", "description": "Pola do zmiany i nowe wartości"}},
@@ -651,7 +744,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "create_video",
-            "description": "Tworzy i renderuje wideo 9:16 (rolka, film sprzedażowy lub relacja wideo) ze scenariusza. Zwraca ID treści i podgląd klatek do oceny. Render trwa od kilkunastu sekund do ~2 minut.",
+            "description": "Tworzy i renderuje wideo (rolka, film sprzedażowy lub relacja wideo; format 9:16, 4:5, 1:1 lub 16:9) ze scenariusza. Nazwy przejść, efektów, filtrów i stylów tekstu: list_styles. Zwraca ID treści i podgląd klatek do oceny. Render trwa od kilkunastu sekund do ~2 minut.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -861,13 +954,14 @@ def tool_definitions() -> list[dict[str, Any]]:
                     "feeling": {"type": "string", "enum": ["energia", "luksus", "cieplo", "humor", "napiecie", "spokoj", "inspiracja", "nostalgia"]},
                     "pace": {"type": "string", "enum": ["spokojne", "rytmiczne", "dynamiczne", "szalone"]},
                     "length": {"type": "number", "description": "Docelowa długość w s (5-90)"},
-                    "format": {"type": "string", "enum": ["9:16", "4:5", "1:1"]},
+                    "format": {"type": "string", "enum": ["9:16", "4:5", "1:1", "16:9"], "description": "16:9 = YouTube / reklama pozioma"},
+                    "edit_style": {"type": "string", "enum": ["auto", *EDIT_STYLES], "description": "Styl montażu: przejścia, efekty, filtr, typografia i muzyka z jednego pomysłu. auto = dobrany do emocji. Opisy: list_styles"},
                     "hook": {"type": "string", "description": "Tekst haczyka na pierwszym ujęciu (max ~7 słów)"},
                     "message": {"type": "string", "description": "Komunikat na kulminacji (opcjonalnie)"},
                     "cta": {"type": "string"},
                     "text_amount": {"type": "string", "enum": ["brak", "minimum", "narracja"]},
                     "music": {"type": "string", "enum": ["generate", "library", "none"]},
-                    "music_style": {"type": "string", "enum": ["energy", "trap", "chill", "cinematic", "luxury", "upbeat", "emotional", "retro"]},
+                    "music_style": {"type": "string", "enum": list(MUSIC_STYLES)},
                     "music_asset_id": {"type": "string"},
                     "first_asset_id": {"type": "string", "description": "Ujęcie otwierające"},
                     "hero_asset_id": {"type": "string", "description": "Ujęcie kulminacji"},
@@ -882,11 +976,37 @@ def tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
-            "name": "compose_music",
-            "description": "Komponuje oryginalny utwór bez licencji (synteza na miejscu) i dodaje go do biblioteki. Style: energy, trap, chill, "
-                           "cinematic, luxury, upbeat, emotional, retro. Ma intro, budowanie, drop z riserem i zakończenie.",
+            "name": "restyle_video",
+            "description": "Nakłada gotowy styl montażu na istniejący film: zmienia przejścia, efekty, filtr, kadry i typografię; treść, ujęcia, "
+                           "długości i muzyka zostają. Renderuje od nowa. as_copy=true tworzy osobną wersję do porównania.",
             "input_schema": {"type": "object", "properties": {
-                "style": {"type": "string"}, "duration": {"type": "number"}, "bpm": {"type": "number"},
+                "content_id": {"type": "string"}, "edit_style": {"type": "string", "enum": list(EDIT_STYLES)},
+                "as_copy": {"type": "boolean"}, "seed": {"type": "integer", "description": "Inny numer = inny dobór przejść w tym samym stylu"},
+            }, "required": ["content_id", "edit_style"]},
+        },
+        {
+            "name": "list_styles",
+            "description": "Katalog możliwości montażu (klucze do scenariusza): style montażu, przejścia, efekty, filtry, czcionki, style i animacje "
+                           "tekstu, napisy, dźwięki, muzyka. Bez parametru: style montażu i nazwy sekcji.",
+            "input_schema": {"type": "object", "properties": {"sections": {"type": "array", "items": {"type": "string"}, "description":
+                "style_montazu, przejscia, efekty, filtry, ruch_kamery, kadry, rampy_predkosci, style_tekstu, czcionki, animacje_wejscia, "
+                "animacje_wyjscia, ruch_tekstu, efekty_liter, tla_tekstu, napisy, dzwieki, muzyka"}}},
+        },
+        {
+            "name": "delete_items",
+            "description": "Trwale usuwa pliki z biblioteki lub treści - TYLKO gdy użytkownik o to poprosi. Najpierw wywołaj bez confirm: zwróci listę "
+                           "i miejsca użycia. confirm=true dopiero po wyraźnej zgodzie użytkownika na tę listę.",
+            "input_schema": {"type": "object", "properties": {
+                "asset_ids": {"type": "array", "items": {"type": "string"}}, "content_ids": {"type": "array", "items": {"type": "string"}},
+                "confirm": {"type": "boolean"},
+            }},
+        },
+        {
+            "name": "compose_music",
+            "description": "Komponuje oryginalny utwór (aranżacja na próbkach prawdziwych instrumentów i syntezatorach, miks i mastering) i dodaje go do biblioteki. "
+                           "Ma intro, budowanie, kulminację i zakończenie. Style: " + ", ".join(f"{k} ({s.label})" for k, s in MUSIC_STYLES.items()) + ".",
+            "input_schema": {"type": "object", "properties": {
+                "style": {"type": "string", "enum": list(MUSIC_STYLES)}, "duration": {"type": "number"}, "bpm": {"type": "number"},
                 "energy": {"type": "number", "description": "0-1"}, "seed": {"type": "integer"}, "title": {"type": "string"},
             }, "required": ["style", "duration"]},
         },
@@ -927,6 +1047,9 @@ HANDLERS: dict[str, Callable[[ToolContext, dict[str, Any]], ToolOutput]] = {
     "analyze_footage": analyze_footage,
     "direct_reel": direct_reel,
     "compose_music": compose_music,
+    "restyle_video": restyle_video,
+    "list_styles": list_styles,
+    "delete_items": delete_items,
 }
 
 REQUIRED: dict[str, list[str]] = {t["name"]: t["input_schema"].get("required", []) for t in tool_definitions()}

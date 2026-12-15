@@ -112,10 +112,20 @@ def fetch_whisper_model(name: str = WHISPER_BUNDLED) -> Path:
     return dest
 
 
+def soundfont_dir() -> Path:
+    """Brzmienia instrumentów dla kompozytora (GeneralUser GS) - plik trzeba umieścić ręcznie, nie jest częścią repozytorium."""
+    d = PKG / "vendor" / "soundfont"
+    if not (d / "GeneralUser-GS.sf2").is_file() or not (d / "GeneralUser-LICENSE.txt").is_file():
+        sys.exit(f"Brak brzmień: umieść GeneralUser-GS.sf2 i GeneralUser-LICENSE.txt w {d}\n"
+                 "(strona autora: https://schristiancollins.com/generaluser.php)")
+    return d
+
+
 def build_app(icon: Path, ver: str, allow_no_ffmpeg: bool) -> Path:
     ff, fp = find_ffmpeg()
     if ff is None and not allow_no_ffmpeg:
         sys.exit("Brak ffmpeg: umieść ffmpeg.exe (i ffprobe.exe) w packaging/vendor/ffmpeg/ albo `pip install imageio-ffmpeg`.")
+    sf = soundfont_dir()
     BUILD.mkdir(parents=True, exist_ok=True)
     vf = version_file(BUILD / "version-app.txt", ver, "ReelForge - studio rolek i postów", "ReelForge.exe")
     web = ROOT / "src" / "reelforge" / "web"
@@ -159,6 +169,12 @@ def build_app(icon: Path, ver: str, allow_no_ffmpeg: bool) -> Path:
     else:
         print("UWAGA: aplikacja zbudowana BEZ ffmpeg - render wideo nie zadziała.")
     shutil.copy2(ROOT / "assets" / "fonts" / "OFL.txt", app / "FONTS-OFL.txt")
+    shutil.copy2(ROOT / "assets" / "fonts" / "OFL-fonts.txt", app / "FONTS-OFL-pozostale.txt")
+    (app / "soundfont").mkdir(exist_ok=True)
+    for f in ("GeneralUser-GS.sf2", "GeneralUser-LICENSE.txt"):
+        shutil.copy2(sf / f, app / "soundfont" / f)
+    for dll in app.rglob("opencv_videoio_ffmpeg*.dll"):  # program używa własnego ffmpeg.exe
+        dll.unlink()
     model = fetch_whisper_model()
     shutil.copytree(model, app / "models" / model.name, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(".cache", ".gitattributes", "README.md"))

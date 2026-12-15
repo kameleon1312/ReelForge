@@ -12,7 +12,7 @@
     selected: [],
     analysis: null,
     brief: {
-      goal: "zasieg", feeling: "energia", story: "auto", pace: "rytmiczne", format: "9:16", variants: 2,
+      goal: "zasieg", feeling: "energia", edit_style: "auto", story: "auto", pace: "rytmiczne", format: "9:16", variants: 2,
       text_amount: "minimum", music: "generate", music_style: "", length: 15,
     },
   };
@@ -22,8 +22,9 @@
     goal: O.goals.map(([k, l, d]) => [k, l, d]),
     story: O.stories.map(([k, l, d]) => [k, l, d]),
     feeling: O.feelings.map(([k, l, c]) => [k, l, "", c]),
+    edit_style: O.editStyles.map(([k, l, d, c]) => [k, l, "", c, d]),
     pace: O.paces.map(([k, l, d]) => [k, l, d]),
-    format: [["9:16", "9:16", "Reels, TikTok"], ["4:5", "4:5", "feed"], ["1:1", "1:1", "kwadrat"]],
+    format: [["9:16", "9:16", "Reels, TikTok"], ["4:5", "4:5", "feed"], ["1:1", "1:1", "kwadrat"], ["16:9", "16:9", "YouTube"]],
     variants: [[1, "1", "jeden"], [2, "2", "A + odważniej"], [3, "3", "A, B i filmowo"]],
     text_amount: [["brak", "Bez tekstu", "sam obraz i muzyka"], ["minimum", "Minimum", "haczyk + CTA"], ["narracja", "Narracja", "krótkie hasła w scenach"]],
     music: [["generate", "Skomponuj", "oryginalna, bez licencji"], ["library", "Z biblioteki", "Twój utwór"], ["none", "Bez muzyki", "dźwięk z ujęć"]],
@@ -258,7 +259,7 @@
         ${strip(v.os_czasu || [])}
         ${legend}
         <div class="row" style="gap:6px">
-          <span class="badge info">${v.dlugosc_s} s</span><span class="badge">${v.tempo_bpm} BPM</span><span class="badge">${v.ujecia} ujęć</span>
+          <span class="badge info">${v.dlugosc_s} s</span><span class="badge ok">${esc(v.styl)}</span><span class="badge">${v.tempo_bpm} BPM</span><span class="badge">${v.ujecia} ujęć</span>
           <span class="badge">${v.ciecia_twarde} cięć twardych</span><span class="badge ok">${esc(v.muzyka)}</span>
         </div>
         ${v.przejscia.length ? `<div class="muted">Akcenty: ${v.przejscia.map(esc).join(", ")}</div>` : ""}

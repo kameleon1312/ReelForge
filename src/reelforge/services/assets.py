@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..brand import BrandKit
+from ..brand import BrandKit, load_brand, save_brand
 from ..config import get_settings
-from ..db import Asset, new_id
+from ..db import Asset, ContentItem, new_id
 from ..render import ffmpeg
 from ..render.video import ResolvedAsset
 from ..storage import abs_media, guess_mime, rel_media, safe_filename
@@ -129,11 +131,53 @@ def make_thumbnail(asset: Asset) -> Path | None:
     return tp
 
 
+def usage(s: Session, ids: list[str] | set[str]) -> dict[str, list[str]]:
+    """Które treści korzystają z zasobów: {id zasobu: [tytuły treści]}."""
+    out: dict[str, list[str]] = {}
+    if not ids:
+        return out
+    for title, spec in s.execute(select(ContentItem.title, ContentItem.spec)).all():
+        raw = json.dumps(spec or {})
+        for aid in ids:
+            if f'"{aid}"' in raw:
+                out.setdefault(aid, []).append(title or "Bez tytułu")
+    return out
+
+
 def delete_asset(s: Session, asset: Asset) -> None:
-    abs_media(asset.path).unlink(missing_ok=True)
-    thumb_path(asset.id).unlink(missing_ok=True)
-    (get_settings().data_dir / "analysis" / f"{asset.id}.json").unlink(missing_ok=True)
+    """Usuwa plik z biblioteki razem z miniaturą, analizą i klatkami podglądu."""
+    try:
+        abs_media(asset.path).unlink(missing_ok=True)
+    except OSError as exc:  # Windows nie pozwala usunąć pliku, który jest właśnie odtwarzany albo renderowany
+        raise AssetError(f"Plik „{asset.filename}” jest teraz używany (odtwarzanie lub render). Zatrzymaj go i spróbuj ponownie.") from exc
+    st = get_settings()
+    for p in (thumb_path(asset.id), st.data_dir / "analysis" / f"{asset.id}.json", *(st.work_dir / "frames").glob(f"{asset.id}_*.jpg")):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass  # pliki pomocnicze - nie blokują usunięcia
+    brand = load_brand(s)
+    if brand.logo_asset_id == asset.id:
+        brand.logo_asset_id = ""
+        save_brand(s, brand)
     s.delete(asset)
+
+
+def delete_many(s: Session, ids: list[str]) -> tuple[int, int, list[str]]:
+    """Usuwa wiele plików: (ile usunięto, ile bajtów zwolniono, błędy)."""
+    n, freed, errors = 0, 0, []
+    for aid in dict.fromkeys(ids):
+        a = s.get(Asset, aid)
+        if a is None:
+            continue
+        size = a.size_bytes or 0
+        try:
+            delete_asset(s, a)
+        except AssetError as exc:
+            errors.append(str(exc))
+            continue
+        n, freed = n + 1, freed + size
+    return n, freed, errors
 
 
 def resolver(s: Session):  # type: ignore[no-untyped-def]

@@ -39,6 +39,13 @@
         <div class="row" style="gap:6px"><input type="color" value="{{ brand[key] }}" data-sync="{{ key }}"><input type="text" name="{{ key }}" value="{{ brand[key] }}" style="width:100px" pattern="#?[0-9a-fA-F]{6}"></div>
       </div>
       {% endfor %}
+      <div class="field"><label>Krój pisma marki <span class="hint">- na filmach</span></label>
+        <select name="font" id="brand-font">
+          <option value="">Dobierany do stylu montażu</option>
+          {% for f in fonts %}<option value="{{ f.key }}" {{ 'selected' if f.key == brand.font }}>{{ f.label }} · {{ f.category }}</option>{% endfor %}
+        </select>
+        <img id="brand-font-img" alt="" style="height:34px;margin-top:8px;max-width:100%;object-fit:contain;object-position:left" hidden>
+      </div>
       <hr>
       <div class="field"><label>Logo</label>
         <select name="logo_asset_id">
@@ -54,4 +61,11 @@
 </div>
 </form>
 {% endblock %}
-{% block scripts %}<script>RF.brand();</script>{% endblock %}
+{% block scripts %}<script>
+RF.brand();
+(() => {
+  const sel = document.getElementById("brand-font"), img = document.getElementById("brand-font-img");
+  const draw = () => { img.hidden = !sel.value; if (sel.value) img.src = "/api/font-sample?key=" + encodeURIComponent(sel.value) + "&text=" + encodeURIComponent("Zażółć gęślą jaźń"); };
+  sel.addEventListener("change", draw); draw();
+})();
+</script>{% endblock %}

@@ -117,7 +117,8 @@ def _steps(rep: Report, ctx: dict[str, Any], home: Path, offline: bool) -> None:
 
         base = Path(web.__file__).parent
         need = [base / "templates" / "editor.html", base / "templates" / "base.html", base / "static" / "editor.js",
-                base / "static" / "app.css", base / "static" / "app.js"]
+                base / "static" / "app.css", base / "static" / "app.js",
+                base / "static" / "gallery.js", base / "static" / "bulk.js"]
         fonts = config.get_settings().fonts_dir
         missing = [str(p) for p in need if not p.exists()]
         if not list(Path(fonts).glob("*.ttf")):
@@ -127,6 +128,35 @@ def _steps(rep: Report, ctx: dict[str, Any], home: Path, offline: bool) -> None:
         return f"szablony, skrypty, {len(list(Path(fonts).glob('*.ttf')))} czcionek"
 
     rep.step("Pliki programu", resources)
+
+    def catalogue() -> str:
+        """Każde przejście, efekt, filtr, krój i styl tekstu daje prawidłową miniaturę."""
+        from .render import fonts as fonts_mod
+        from .render import sampler
+        from .services import showcase
+        from .web.fx_routes import options
+
+        o = options()
+        kinds = {"transition": "transitions", "effect": "effects", "look": "looks", "fit": "fits", "motion": "motions", "animation": "animations",
+                 "texteffect": "textEffects", "box": "boxes", "subtitles": "subStyles"}
+        n = 0
+        for kind, key in kinds.items():
+            for row in o[key]:
+                if row[0] == "none" and kind == "transition":
+                    continue
+                if showcase.thumbnail(kind, row[0]).stat().st_size < 200:
+                    raise RuntimeError(f"pusta miniatura: {kind}/{row[0]}")
+                n += 1
+        for name in o["presets"]:
+            showcase.thumbnail("preset", name)
+        for f in o["fonts"]:
+            if not fonts_mod.supports_polish(fonts_mod.load(f["key"], 700, 40)):
+                raise RuntimeError(f"czcionka bez polskich znaków: {f['key']}")
+        if getattr(sys, "frozen", False) and not sampler.available():
+            raise RuntimeError("brak brzmień instrumentów (soundfont)")
+        return f"{n + len(o['presets'])} elementów, {len(o['fonts'])} krojów, instrumenty: {'próbki' if sampler.available() else 'syntezatory'}"
+
+    rep.step("Katalog efektów, czcionek i brzmień", catalogue)
 
     def runtime() -> str:
         import ssl

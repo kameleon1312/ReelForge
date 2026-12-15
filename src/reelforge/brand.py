@@ -31,6 +31,7 @@ class BrandKit(BaseModel):
     accent_color: str = "#FFD23F"
     text_color: str = "#FFFFFF"
     dark_color: str = "#0E0E16"
+    font: str = Field(default="", max_length=120, description="Krój pisma marki (klucz z listy krojów; pusty = dobrany do stylu)")
     logo_asset_id: str = ""
     watermark: bool = True
 

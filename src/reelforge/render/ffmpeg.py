@@ -27,7 +27,8 @@ class RenderError(RuntimeError):
 
 
 # bez migających okien konsoli w aplikacji okienkowej (Windows)
-_NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+_NO_WINDOW = NO_WINDOW
 
 
 def _app_dirs() -> list[Path]:
@@ -215,6 +216,30 @@ def _probe_ffmpeg(path: Path | str) -> MediaInfo:
         has_video=has_video,
         rotation=rotation,
     )
+
+
+@dataclass(frozen=True)
+class StreamInfo:
+    fps: float | None
+    hdr: bool  # HLG / PQ (iPhone, nowe Androidy) - wymaga mapowania tonów do SDR
+
+
+_FPS = re.compile(r"(\d+(?:\.\d+)?) fps")
+
+
+@lru_cache(maxsize=512)
+def _stream_info(path: str, _mtime: float) -> StreamInfo:
+    err = _exec([require_ffmpeg(), "-hide_banner", "-i", path], 60).stderr
+    line = next((ln for ln in err.splitlines() if ": Video: " in ln), "")
+    m = _FPS.search(line)
+    return StreamInfo(fps=min(240.0, float(m.group(1))) if m and float(m.group(1)) > 0 else None,
+                      hdr="arib-std-b67" in line or "smpte2084" in line)
+
+
+def stream_info(path: Path | str) -> StreamInfo:
+    """Klatkaż i przestrzeń barw pierwszego strumienia wideo (z pamięcią podręczną)."""
+    p = Path(path)
+    return _stream_info(str(p), p.stat().st_mtime if p.exists() else 0.0)
 
 
 def extract_frame(video: Path, at: float, dest: Path, width: int | None = None) -> Path:

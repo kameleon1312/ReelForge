@@ -30,7 +30,7 @@ SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("reelforge.mcp")
 
 READ_ONLY = {"get_brand", "list_assets", "view_asset", "list_content", "get_content", "list_accounts", "tiktok_creator_info",
-             "list_publications", "get_performance", "analyze_music", "analyze_footage", "app_status", "open_in_app"}
+             "list_publications", "get_performance", "analyze_music", "analyze_footage", "list_styles", "app_status", "open_in_app"}
 
 CLAUDE_CODE_NOTES = """
 # Praca w Claude Code (serwer MCP ReelForge)
@@ -300,6 +300,8 @@ class Server:
                 tool = {"name": t["name"], "description": t.get("description", ""), "inputSchema": t.get("input_schema", {"type": "object"})}
                 if t["name"] in READ_ONLY:
                     tool["annotations"] = {"readOnlyHint": True}
+                elif t["name"] == "delete_items":
+                    tool["annotations"] = {"readOnlyHint": False, "destructiveHint": True}
                 out.append(tool)
             self._tools = out
         return self._tools

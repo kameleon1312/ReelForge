@@ -13,12 +13,27 @@ Opisujesz, czego potrzebujesz („zrób 15-sekundowy film sprzedażowy na wiosen
 
 Wszystko działa na Twoim komputerze lub serwerze: pliki, tokeny kont i render nigdy nie trafiają do zewnętrznego „studia”.
 
+## Nowe w 4.0 - nowy silnik montażu, typografii i muzyki
+
+Obraz, tekst i dźwięk powstają w całkowicie nowym silniku. Ten sam silnik rysuje gotowy film, podgląd w edytorze i miniatury w galeriach, więc to, co widzisz, jest tym, co dostajesz.
+
+- **91 przejść** w 8 grupach (cięcia, ruch kamery z rozmyciem ruchu, światło i film, cyfrowe, kształty, 3D, płynne, klasyczne), **56 efektów sceny**, **26 filtrów**, 16 ruchów kamery, 10 kadrów (karta 3D, telefon, polaroid, klatka filmowa…), rampy prędkości i stabilizacja.
+- **Pełna edycja tekstu** - 28 krojów wbudowanych plus czcionki z systemu i własne pliki TTF/OTF, 20 gotowych stylów, 18 efektów liter (neon, złoto, chrom, bryła 3D, glitch…), 9 teł, 31 animacji wejścia, 11 wyjścia, ruch w rytm muzyki, kolory, obrót, odstępy. Tekst przeciągasz wprost na podglądzie. Słowo w `*gwiazdkach*` dostaje kolor wyróżnienia.
+- **15 stylów montażu** (viral, hype, streetwear, kino, luksus, reklama produktu, technologia, vlog, retro VHS, minimal, jedzenie, emocje, zabawa, wakacje, mrok) - przejścia, efekty, kolor, typografia i muzyka z jednego pomysłu. Wybierasz w *Reżyserze* albo nakładasz jednym kliknięciem na gotowy projekt w edytorze.
+- **Galerie z żywymi miniaturami** - każde przejście, efekt i styl widzisz w ruchu przed wyborem.
+- **Podgląd całego filmu z dźwiękiem** w edytorze, bez czekania na pełny render.
+- **Nowy kompozytor** - 23 style, aranżacja na próbkach prawdziwych instrumentów i syntezatorach, temat melodyczny, zmieniające się sekcje, miks z pogłosem i sidechainem, mastering do -14 LUFS. 18 efektów dźwiękowych.
+- **11 stylów napisów** z podświetlaniem słów.
+- **Usuwanie** - kosz przy każdym pliku w *Bibliotece* i każdej treści, zaznaczanie wielu naraz (także z Shift), wyszukiwarka i ostrzeżenie, gdy plik jest używany. Projekt, z którego zniknął plik, nadal się otwiera.
+- **Format 16:9** (YouTube, reklamy poziome) obok 9:16, 4:5 i 1:1.
+- **Claude Code** - nowe narzędzia `list_styles`, `restyle_video`, `delete_items` (usuwa dopiero po potwierdzeniu).
+
 ## Nowe w 3.1 - działa offline, bez klucza API
 
 ReelForge nie potrzebuje już klucza API Claude. Montaż, napisy, lektor, muzyka, grafiki i teksty powstają na Twoim komputerze, a agentem jest **Claude Code** (na Twojej subskrypcji).
 
 - **Tryb „Offline + Claude Code”** (domyślny) - *Ustawienia → Tryb pracy*. Żadne zapytanie nie trafia do API Claude; tryb API można włączyć z powrotem w tym samym miejscu.
-- **Claude Code jako agent** - ReelForge ma wbudowany serwer MCP z 29 narzędziami (import plików, Reżyser, montaż, lektor, napisy, muzyka, grafiki, opisy, eksport, publikacja). Podłączasz go jednym kliknięciem: *Studio AI → Połącz z Claude Code* albo poleceniem:
+- **Claude Code jako agent** - ReelForge ma wbudowany serwer MCP z 32 narzędziami (import plików, Reżyser, montaż, lektor, napisy, muzyka, grafiki, opisy, eksport, publikacja). Podłączasz go jednym kliknięciem: *Studio AI → Połącz z Claude Code* albo poleceniem:
   ```powershell
   claude mcp add --scope user reelforge -- "%LOCALAPPDATA%\Programs\ReelForge\ReelForge.exe" --mcp
   ```
@@ -63,7 +78,7 @@ Wrzucasz zbiór ujęć, odpowiadasz na kilka pytań, dostajesz gotową rolkę zm
 | **Reżyser** | Kreator montażu ze zbioru ujęć: analiza materiału, pytania naprowadzające, plan dramaturgii, cięcia na beat, dobór najlepszych fragmentów, przejścia i efekty do emocji, oryginalna muzyka pod montaż, sound design, warianty A/B/C |
 | **Edytor wideo** | Oś czasu ze ścieżkami (wideo, teksty, napisy, lektor, muzyka), przeciąganie i przycinanie scen, dzielenie w miejscu głowicy, podgląd na żywo, inspektor sceny/tekstów/projektu, cofnij/ponów, skróty (spacja, S, Ctrl+Z/S/D, Delete) |
 | **Studio AI** | Czat z agentem, strumieniowane odpowiedzi, podgląd na żywo każdego kroku (montaż, grafiki, opisy), karty gotowych treści w rozmowie, historia rozmów |
-| **Wideo** | Rolki i filmy sprzedażowe 9:16 / 1:1 / 4:5, filtry kolorystyczne, rozmyte tło, prędkość klipów, cięcia na beat, napisy karaoke/bold, lektor AI, wycinanie pauz, Ken Burns na zdjęciach, kadrowanie klipów, przejścia (xfade), animacje tekstu (fade, slide, pop, maszyna do pisania), napisy, muzyka z automatycznym wyciszaniem pod lektora, znak wodny z logo, okładka, strefy bezpieczne pod interfejs aplikacji |
+| **Wideo** | Rolki i filmy sprzedażowe 9:16 / 4:5 / 1:1 / 16:9, 91 przejść, 56 efektów, 26 filtrów, 15 stylów montażu, edycja krojów i efektów tekstu, prędkość i stabilizacja klipów, cięcia na beat, 11 stylów napisów, lektor AI, wycinanie pauz, ruch kamery na zdjęciach, muzyka z automatycznym wyciszaniem pod lektora, znak wodny z logo, okładka, strefy bezpieczne pod interfejs aplikacji |
 | **Grafiki** | Posty, karuzele (do 20 slajdów), story; układy: okładka, tekst, lista, cytat, oferta z ceną (przekreślona stara cena), CTA, zdjęcie; licznik slajdów i strzałka „przesuń” |
 | **Szybki start** | Szablony bez AI: film sprzedażowy, rolka ze zdjęć, karuzela z poradami - formularz → gotowa treść |
 | **Publikacja** | Instagram (Reels, posty, karuzele, Stories), Facebook (Reels, zdjęcia, posty wielozdjęciowe, Stories), TikTok (wideo bezpośrednio lub jako szkic do skrzynki, karuzele zdjęć) |
@@ -77,7 +92,7 @@ Wrzucasz zbiór ujęć, odpowiadasz na kilka pytań, dostajesz gotową rolkę zm
 
 ## Instalacja na Windows (zalecana)
 
-1. Pobierz **`ReelForge-Setup-3.1.0.exe`** (lub zbuduj go sam - niżej).
+1. Pobierz **`ReelForge-Setup-4.0.0.exe`** (lub zbuduj go sam - niżej).
 2. Uruchom go dwuklikiem z Eksploratora plików - instalator nie wymaga uprawnień administratora. Zostawia skrót na pulpicie i w menu Start.
 3. Otwórz ReelForge → **Studio AI** → **Połącz z Claude Code** (jeśli używasz Claude Code). Klucz API nie jest potrzebny - program działa offline.
 
@@ -98,7 +113,7 @@ pip install -e ".[desktop,speech,build]"
 python packaging/build.py
 ```
 
-Wynik: `dist\ReelForge-Setup-3.1.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
+Wynik: `dist\ReelForge-Setup-4.0.0.exe` - jeden plik z aplikacją, ffmpeg, fontami i deinstalatorem. Brzmienia instrumentów ([GeneralUser GS](https://schristiancollins.com/generaluser.php), S. Christian Collins) umieść przed budowaniem w `packaging/vendor/soundfont/` (`GeneralUser-GS.sf2` i licencja jako `GeneralUser-LICENSE.txt`); bez nich uruchomiony z kodu program komponuje na samych syntezatorach. ffmpeg brany jest z `packaging/vendor/ffmpeg/` (ffmpeg.exe + ffprobe.exe), z `PATH` albo z pakietu `imageio-ffmpeg`.
 Skrypt pobiera i dołącza model rozpoznawania mowy *small* (`packaging/vendor/models`) i sam sprawdza wynik: autotest zbudowanej aplikacji (render, napisy, lektor offline, rozpoznawanie mowy, copywriter, serwer MCP, okno), a potem próbna instalacja z porównaniem każdego pliku i deinstalacja. Instalator powstaje tylko, gdy wszystko przejdzie.
 
 Aplikację desktopową możesz też uruchomić bez instalatora: `reelforge-desktop`.
@@ -193,7 +208,7 @@ reelforge tick                                # jednorazowy przebieg harmonogram
 ```
 src/reelforge/
 ├── agent/        pętla agenta (Claude API, strumieniowanie, narzędzia, prompt systemowy)
-├── render/       silnik montażu: scenariusz → ffmpeg, przejścia i efekty, typografia, grafiki, napisy, filtry, rytm,
+├── render/       silnik montażu klatka po klatce (engine), przejścia, efekty, typografia (typo), filtry, grafiki, napisy, rytm,
 │                 analiza ujęć (analysis), kompozytor muzyki (music), efekty dźwiękowe (sound), podgląd
 ├── platforms/    klienci API: Instagram, Facebook (Graph API), TikTok (Content Posting API)
 ├── services/     biblioteka, treści, szablony, publikacje, harmonogram, konta, mowa, lektor, montaż,
@@ -206,7 +221,7 @@ src/reelforge/
 ```
 
 - **Agent** działa w pętli z narzędziami uruchamianymi lokalnie (montaż, pliki, tokeny kont). Publikacja zawsze przechodzi przez bramkę akceptacji, chyba że włączysz autopilota.
-- **Render** to deterministyczny scenariusz (JSON) → ffmpeg; te same scenariusze tworzy agent, szablony i Ty.
+- **Render** to deterministyczny scenariusz (JSON) → klatki (NumPy/OpenCV) → ffmpeg (dekodowanie i kodowanie); te same scenariusze tworzy agent, szablony i Ty.
 - **Publikacje** obsługuje wątek harmonogramu: atomowe przejęcie zadania, ponawianie, śledzenie przetwarzania i odzyskiwanie zawieszonych zadań po restarcie.
 
 ## Testy
@@ -220,7 +235,7 @@ Testy obejmują render (prawdziwy ffmpeg), Reżysera (analiza, plan, pełny mont
 
 ## Fonty
 
-W `assets/fonts` znajduje się rodzina Montserrat (SIL Open Font License, plik `OFL.txt`). Własne fonty możesz wskazać zmienną `REELFORGE_FONTS_DIR`.
+W `assets/fonts` znajduje się Montserrat i rodziny z Google Fonts (SIL Open Font License, pliki `OFL.txt` i `OFL-fonts.txt`). Własne czcionki dodasz w edytorze. Własne fonty możesz wskazać zmienną `REELFORGE_FONTS_DIR`.
 
 ---
 

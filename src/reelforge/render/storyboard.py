@@ -2,55 +2,91 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, WithJsonSchema, field_validator, model_validator
 
+from ..brand import hex_to_rgb
+from . import effects as fx
+from . import fonts, looks, transitions, typo
+from .sound import SFX_LABELS
 from .text import POSITIONS, STYLE_NAMES
 
 FORMATS: dict[str, tuple[int, int]] = {
     "9:16": (1080, 1920),
     "4:5": (1080, 1350),
     "1:1": (1080, 1080),
+    "16:9": (1920, 1080),
 }
 
-Motion = Literal["zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "none"]
-Animation = Literal["fade", "slide_up", "pop", "typewriter", "none"]
-Fit = Literal["cover", "contain_blur", "contain"]
-# gotowe "looki" kolorystyczne (jak filtry w aplikacjach mobilnych)
-Look = Literal["none", "vivid", "warm", "cool", "cinematic", "bw", "vintage", "matte", "bright", "moody"]
-SubtitleStyle = Literal["classic", "karaoke", "bold"]
-# przejścia ffmpeg (xfade) + przejścia "montażysty" składane z kilku efektów
-XFADE_TRANSITIONS = (
-    "fade", "fadeblack", "fadewhite", "dissolve", "slideleft", "slideright", "slideup", "slidedown",
-    "wipeleft", "wiperight", "wipeup", "wipedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
-    "circleopen", "circleclose", "radial", "zoomin", "hblur", "pixelize", "squeezeh", "squeezev",
-    "coverleft", "coverright", "revealleft", "revealright", "diagtl", "diagbr", "hlwind", "hrwind",
-)
-DESIGNER_TRANSITIONS = (
-    "cut",  # cięcie twarde - 90% cięć u najlepszych montażystów
-    "whip_left", "whip_right", "whip_up", "whip_down",  # szybki "przerzut" kamery z rozmyciem ruchu
-    "flash",  # błysk światła (akcent na beat / drop)
-    "punch",  # cięcie + uderzenie zoomu w nowe ujęcie
-    "glitch",  # cyfrowe zakłócenie RGB
-    "leak",  # przenikanie z ciepłym "wyciekiem światła" (film analogowy)
-    "dip",  # wyciemnienie przez czerń (zmiana rozdziału)
-)
-Transition = Literal[
-    "fade", "fadeblack", "fadewhite", "dissolve", "slideleft", "slideright", "slideup", "slidedown",
-    "wipeleft", "wiperight", "wipeup", "wipedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
-    "circleopen", "circleclose", "radial", "zoomin", "hblur", "pixelize", "squeezeh", "squeezev",
-    "coverleft", "coverright", "revealleft", "revealright", "diagtl", "diagbr", "hlwind", "hrwind",
-    "cut", "whip_left", "whip_right", "whip_up", "whip_down", "flash", "punch", "glitch", "leak", "dip",
-    "none",
-]
-# domyślne długości przejść montażysty (s)
-DESIGNER_DURATION = {"cut": 0.0, "punch": 0.0, "whip_left": 0.24, "whip_right": 0.24, "whip_up": 0.24,
-                     "whip_down": 0.24, "flash": 0.22, "glitch": 0.12, "leak": 0.5, "dip": 0.5}
-# efekty sceny: wejście (pierwsze ułamki sekundy) i stałe
-Effect = Literal["punch_in", "shake", "flash_in", "glitch_in", "zoom_drift", "blur_in"]
-SpeedRamp = Literal["none", "fast_slow", "slow_fast", "slow_middle"]
-SfxKind = Literal["whoosh", "riser", "impact", "hit", "tick", "swell", "boom", "glitch"]
+
+def _choice(what: str, names: tuple[str, ...]) -> Any:
+    """Typ "jedna z nazw" z czytelnym błędem po polsku i pełną listą w schemacie (edytor, agent)."""
+
+    def check(v: str) -> str:
+        if v not in names:
+            raise ValueError(f"{what}: nieznana wartość '{v}'. Dostępne: {', '.join(names)}")
+        return v
+
+    return Annotated[str, AfterValidator(check), WithJsonSchema({"type": "string", "enum": list(names)})]
+
+
+MOTIONS: dict[str, str] = {
+    "zoom_in": "Najazd", "zoom_out": "Odjazd", "pan_left": "Panorama w lewo", "pan_right": "Panorama w prawo", "pan_up": "Panorama w górę",
+    "pan_down": "Panorama w dół", "push_fast": "Szybki najazd i zwolnienie", "pull_fast": "Szybki odjazd i zwolnienie", "orbit_left": "Orbita 3D w lewo",
+    "orbit_right": "Orbita 3D w prawo", "rise": "Wzniesienie (żuraw)", "diagonal": "Po skosie", "roll": "Najazd z obrotem", "handheld": "Kamera z ręki",
+    "float": "Unoszenie", "none": "Bez ruchu",
+}
+FITS: dict[str, str] = {
+    "cover": "Wypełnij kadr", "contain_blur": "Całe ujęcie na rozmytym tle", "contain": "Całe ujęcie (pasy)", "card": "Karta 3D na rozmytym tle",
+    "polaroid": "Polaroid", "phone": "Ekran telefonu", "split3": "Potrójny ekran", "split2": "Podwójny ekran", "filmstrip": "Klatka filmowa",
+    "circle": "Okrągły kadr",
+}
+SPEED_RAMPS: dict[str, str] = {
+    "none": "Stała prędkość", "fast_slow": "Szybko, potem zwolnienie", "slow_fast": "Wolno, potem szybko", "slow_middle": "Zwolnienie w środku",
+    "velocity": "Velocity (szarpnięcia w rytm)",
+}
+Motion = _choice("ruch kamery", tuple(MOTIONS))
+Animation = _choice("animacja tekstu", tuple(typo.TEXT_ANIMATIONS))
+Fit = _choice("dopasowanie", tuple(FITS))
+Look = _choice("filtr", tuple(looks.LOOK_LABELS))
+SubtitleStyle = _choice("styl napisów", tuple(typo.SUBTITLE_STYLES))
+TRANSITIONS: tuple[str, ...] = ("cut", "punch", "none", *transitions.REGISTRY)
+Transition = _choice("przejście", TRANSITIONS)
+Effect = _choice("efekt", tuple(fx.REGISTRY))
+TextEffect = _choice("efekt tekstu", tuple(typo.TEXT_EFFECTS))
+TextBox = _choice("tło tekstu", tuple(typo.TEXT_BOXES))
+TextOut = _choice("wyjście tekstu", tuple(typo.TEXT_OUTS))
+TextLoop = _choice("ruch tekstu", tuple(typo.TEXT_LOOPS))
+TextPreset = _choice("gotowy styl tekstu", tuple(typo.PRESETS))
+SpeedRamp = _choice("rampa prędkości", tuple(SPEED_RAMPS))
+
+# klasyczne przejścia biorą długość z projektu, pozostałe mają własną, dobraną do ruchu
+CLASSIC = ("fade", "fadeblack", "fadewhite", "dissolve", "slideleft", "slideright", "slideup", "slidedown", "wipeleft", "wiperight", "wipeup", "wipedown",
+           "smoothleft", "smoothright", "smoothup", "smoothdown", "circleopen", "circleclose", "radial", "zoomin", "hblur", "pixelize", "squeezeh",
+           "squeezev", "coverleft", "coverright", "revealleft", "revealright", "diagtl", "diagbr", "hlwind", "hrwind")
+DESIGNER_DURATION: dict[str, float] = {"cut": 0.0, "punch": 0.0, **{k: t.duration for k, t in transitions.REGISTRY.items() if k not in CLASSIC}}
+SFX_KINDS = SFX_LABELS
+SfxKind = _choice("efekt dźwiękowy", tuple(SFX_KINDS))
+
+
+def _color(v: str | None) -> str | None:
+    if v in (None, ""):
+        return None
+    try:
+        hex_to_rgb(v)
+    except ValueError as exc:
+        raise ValueError(f"Kolor '{v}' - podaj w formacie #RRGGBB") from exc
+    return v
+
+
+def _font(v: str | None) -> str | None:
+    # brak pliku (np. projekt z innego komputera) nie blokuje pracy - użyjemy kroju domyślnego
+    return v or None
+
+
+Color = Annotated[str | None, AfterValidator(_color)]
+FontKey = Annotated[str | None, AfterValidator(_font)]
 
 
 class Background(BaseModel):
@@ -58,13 +94,15 @@ class Background(BaseModel):
     asset_id: str | None = None
     start: float = Field(default=0.0, ge=0, description="Start fragmentu wideo (s)")
     motion: Motion = "zoom_in"
-    color: str | None = None
-    color2: str | None = None
-    fit: Fit = Field(default="cover", description="cover = wypełnij kadr; contain_blur = całe ujęcie na rozmytym tle (poziome wideo w pionie)")
+    color: Color = None
+    color2: Color = None
+    fit: Fit = Field(default="cover", description="cover = wypełnij kadr; contain_blur = całe ujęcie na rozmytym tle (poziome wideo w pionie); "
+                     "card / phone / polaroid / circle / filmstrip = ujęcie w ramce; split2 / split3 = powielony ekran")
     speed: float = Field(default=1.0, ge=0.25, le=4.0, description="Prędkość klipu wideo (0.5 = zwolnienie, 2 = przyspieszenie)")
     audio_volume: float = Field(default=0.0, ge=0, le=2, description="Głośność oryginalnego dźwięku klipu (0 = wyciszony)")
     look: Look | None = Field(default=None, description="Filtr kolorystyczny sceny (domyślnie wg projektu)")
-    ramp: SpeedRamp = Field(default="none", description="Rampa prędkości klipu: fast_slow (szybko -> zwolnienie na akcji), slow_fast, slow_middle")
+    ramp: SpeedRamp = Field(default="none", description="Rampa prędkości klipu: fast_slow (szybko -> zwolnienie na akcji), slow_fast, slow_middle, velocity")
+    stabilize: bool = Field(default=False, description="Stabilizacja drżącego nagrania")
     focus: tuple[float, float] | None = Field(default=None, description="Punkt skupienia (x, y 0-1) - ruch kamery na zdjęciu zmierza do niego")
 
     @field_validator("focus")
@@ -88,6 +126,38 @@ class TextOverlay(BaseModel):
     animation: Animation = "fade"
     start: float = Field(default=0.0, ge=0, description="Sekunda pojawienia się w scenie")
     end: float | None = Field(default=None, description="Sekunda zniknięcia w scenie (domyślnie koniec)")
+    # wygląd - każde pole opcjonalne, nadpisuje rolę (style); preset wypełnia je gotowym zestawem
+    preset: TextPreset | None = Field(default=None, description="Gotowy styl: krój + efekt + animacja (viral, impact, editorial, luxury, neon, street...)")
+    font: FontKey = Field(default=None, description="Krój pisma (klucz z listy krojów)")
+    weight: int | None = Field(default=None, ge=100, le=900)
+    size: float | None = Field(default=None, ge=0.3, le=4, description="Mnożnik wielkości (1 = domyślna)")
+    color: Color = None
+    color2: Color = Field(default=None, description="Drugi kolor (gradient, obrys, cień bryły)")
+    accent_color: Color = Field(default=None, description="Kolor słów w *gwiazdkach*")
+    box_color: Color = None
+    effect: TextEffect | None = None
+    box: TextBox | None = None
+    uppercase: bool | None = None
+    letter_spacing: float | None = Field(default=None, ge=-0.1, le=1.0, description="Odstęp liter (ułamek wielkości)")
+    line_spacing: float | None = Field(default=None, ge=0.6, le=2.5)
+    align: Literal["left", "center", "right"] | None = None
+    rotation: float | None = Field(default=None, ge=-180, le=180)
+    x: float | None = Field(default=None, ge=0, le=1, description="Środek tekstu w poziomie (0-1); zastępuje position")
+    y: float | None = Field(default=None, ge=0, le=1, description="Środek tekstu w pionie (0-1); zastępuje position")
+    max_width: float | None = Field(default=None, ge=0.15, le=1)
+    animation_out: TextOut | None = None
+    animation_speed: float = Field(default=1.0, ge=0.3, le=3)
+    loop: TextLoop | None = Field(default=None, description="Ciągły ruch po wejściu (pulse, beat, float, shimmer...)")
+
+    @model_validator(mode="after")
+    def _apply_preset(self) -> "TextOverlay":
+        """Preset wypełnia tylko pola, których nie podano wprost."""
+        if self.preset:
+            given = self.model_fields_set
+            for name, value in typo.preset_fields(self.preset).items():
+                if name not in given and name in type(self).model_fields:
+                    object.__setattr__(self, name, value)
+        return self
 
     @field_validator("style")
     @classmethod
@@ -112,7 +182,8 @@ class Scene(BaseModel):
     note: str = Field(default="", description="Notatka (nie renderowana)")
     transition: Transition | None = Field(default=None, description="Przejście DO tej sceny (domyślnie wg projektu)")
     transition_duration: float | None = Field(default=None, ge=0, le=1.5)
-    effects: list[Effect] = Field(default_factory=list, max_length=4, description="Efekty sceny")
+    effects: list[Effect] = Field(default_factory=list, max_length=8, description="Efekty sceny")
+    fx_strength: float = Field(default=1.0, ge=0.1, le=2, description="Siła efektów sceny")
 
     @model_validator(mode="after")
     def _times(self) -> "Scene":
@@ -156,7 +227,7 @@ class SubtitleCue(BaseModel):
 
 
 class Storyboard(BaseModel):
-    format: Literal["9:16", "4:5", "1:1"] = "9:16"
+    format: Literal["9:16", "4:5", "1:1", "16:9"] = "9:16"
     fps: int = Field(default=30, ge=24, le=60)
     scenes: list[Scene] = Field(min_length=1, max_length=80)
     transition: Transition = "fade"
@@ -164,9 +235,17 @@ class Storyboard(BaseModel):
     music: AudioTrack | None = None
     voiceover: AudioTrack | None = None
     subtitles: list[SubtitleCue] = Field(default_factory=list)
-    subtitle_style: SubtitleStyle = Field(default="classic", description="classic | karaoke (podświetlane słowo) | bold (duże pojedyncze słowa)")
+    subtitle_style: SubtitleStyle = Field(default="classic", description="karaoke (podświetlane słowo), bold (pojedyncze słowa), viral (wyskakujące), box (blok pod słowem), reveal, glow, clean, panel, serif, anton, classic")
+    subtitle_font: FontKey = None
+    subtitle_size: float = Field(default=1.0, ge=0.4, le=2.5)
+    subtitle_color: Color = None
+    subtitle_accent: Color = Field(default=None, description="Kolor aktywnego słowa")
+    subtitle_uppercase: bool | None = None
+    subtitle_y: float | None = Field(default=None, ge=0.03, le=0.97, description="Wysokość napisów (0-1); zastępuje subtitle_position")
     subtitle_position: Literal["upper", "center", "lower"] = "lower"
     look: Look = Field(default="none", description="Filtr kolorystyczny całego filmu")
+    look_strength: float = Field(default=1.0, ge=0, le=1, description="Siła filtra")
+    auto_grade: float = Field(default=0.0, ge=0, le=1, description="Automatyczne wyrównanie ekspozycji i bieli ujęć (0 = wył., 0.7 = zalecane)")
     progress_bar: bool = Field(default=False, description="Pasek postępu u góry (zatrzymuje widza)")
     beat_sync: bool = Field(default=False, description="Cięcia scen na beat muzyki")
     watermark: bool | None = Field(default=None, description="Logo w rogu (domyślnie wg brand kit)")
@@ -181,7 +260,7 @@ class Storyboard(BaseModel):
         n = len(self.scenes)
         for i, sc in enumerate(self.scenes):
             need = (self.cut_duration(i) if i > 0 else 0.0) + (self.cut_duration(i + 1) if i + 1 < n else 0.0)
-            if n > 1 and sc.duration <= need + 0.2:
+            if n > 1 and sc.duration <= need + 0.1:
                 raise ValueError(f"Scena {i + 1} jest za krótka na przejścia ({need:.2f}s)")
         total = self.total_duration
         if total > 180:
@@ -212,7 +291,9 @@ class Storyboard(BaseModel):
         own = self.scenes[i].transition_duration
         if own is not None:
             return own
-        return DESIGNER_DURATION.get(tr, self.transition_duration)
+        # długość domyślna skraca się przy krótkich scenach - szybki montaż nie wymaga ręcznego ustawiania
+        room = 0.4 * min(self.scenes[i - 1].duration, self.scenes[i].duration)
+        return round(min(DESIGNER_DURATION.get(tr, self.transition_duration), room), 3)
 
     @property
     def effective_transition(self) -> float:

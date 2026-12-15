@@ -98,11 +98,11 @@ def test_storyboard_per_cut_timing() -> None:
             {"duration": 2, "background": {"type": "color"}},
         ],
     })
-    assert [sb.cut_duration(i) for i in range(1, 4)] == [0.0, 0.24, 0.4]
-    assert sb.total_duration == pytest.approx(8 - 0.64)
+    assert [sb.cut_duration(i) for i in range(1, 4)] == [0.0, 0.3, 0.4]
+    assert sb.total_duration == pytest.approx(8 - 0.7)
     starts = sb.scene_starts()
-    assert starts[1] == pytest.approx(2.0) and starts[2] == pytest.approx(3.76)
-    assert sb.cut_times()[1] == pytest.approx(3.76 + 0.12)
+    assert starts[1] == pytest.approx(2.0) and starts[2] == pytest.approx(3.7)
+    assert sb.cut_times()[1] == pytest.approx(3.7 + 0.15)
 
 
 def test_storyboard_rejects_scene_shorter_than_its_transitions() -> None:

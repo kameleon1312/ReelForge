@@ -6,7 +6,7 @@ import logging
 import threading
 
 from ..config import get_settings
-from . import publisher
+from . import content, publisher
 
 log = logging.getLogger("reelforge.scheduler")
 
@@ -39,6 +39,9 @@ class Scheduler:
         n = publisher.recover_stuck()
         if n:
             log.warning("Przywrócono %d przerwanych publikacji", n)
+        n = content.recover_stuck()
+        if n:
+            log.warning("Przerwane rendery: %d", n)
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="reelforge-scheduler", daemon=True)
         self._thread.start()

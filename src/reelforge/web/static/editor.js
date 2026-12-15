@@ -29,6 +29,7 @@
     s.subtitle_style = s.subtitle_style || 'classic';
     s.subtitle_position = s.subtitle_position || 'lower';
     s.look = s.look || 'none';
+    s.sfx = s.sfx || [];
     s.scenes.forEach((sc) => {
       sc.background = Object.assign({ type: 'gradient', motion: 'zoom_in', start: 0, fit: 'cover', speed: 1, audio_volume: 0 }, sc.background || {});
       sc.texts = sc.texts || [];
@@ -39,7 +40,7 @@
 
   const assetById = (id) => assets.find((a) => a.id === id);
   // przejście WCHODZĄCE w scenę i (jak Storyboard.transition_into / cut_duration po stronie serwera)
-  const DESIGNER_DUR = { cut: 0, punch: 0, whip_left: 0.24, whip_right: 0.24, whip_up: 0.24, whip_down: 0.24, flash: 0.22, glitch: 0.12, leak: 0.5, dip: 0.5 };
+  const DESIGNER_DUR = O.designerDur;
   const trInto = (i) => {
     if (i <= 0 || i >= spec.scenes.length) return 'cut';
     const tr = spec.scenes[i].transition || spec.transition;
@@ -50,9 +51,9 @@
     if (tr === 'cut' || tr === 'punch') return 0;
     const own = spec.scenes[i].transition_duration;
     if (own != null) return own;
-    return tr in DESIGNER_DUR ? DESIGNER_DUR[tr] : spec.transition_duration;
+    const room = 0.4 * Math.min(spec.scenes[i - 1].duration, spec.scenes[i].duration);  // szybki montaż skraca przejścia
+    return Math.round(Math.min(tr in DESIGNER_DUR ? DESIGNER_DUR[tr] : spec.transition_duration, room) * 1000) / 1000;
   };
-  const td = () => { let m = 0; for (let i = 1; i < spec.scenes.length; i++) m = Math.max(m, cutDur(i)); return m; };
   function starts() {
     const out = []; let t = 0;
     spec.scenes.forEach((sc, i) => { if (i > 0) t -= cutDur(i); out.push(t); t += sc.duration; });
@@ -65,10 +66,15 @@
     for (let k = 0; k < st.length; k++) if (st[k] <= t + 1e-6) i = k;
     return { i, local: clamp(t - st[i], 0, spec.scenes[i].duration - 0.01) };
   }
-  const minDur = () => Math.max(0.4, td() * 2 + 0.25);
+  // najkrótsza scena, która pomieści ręcznie ustawione przejścia po obu stronach
+  const minDur = (i = sel) => {
+    const own = (k) => (k > 0 && k < spec.scenes.length && !['cut', 'punch'].includes(trInto(k)) && spec.scenes[k].transition_duration) || 0;
+    return Math.max(0.5, Math.round((own(i) + own(i + 1) + 0.15) * 10 + 0.5) / 10);
+  };
 
   // ------------------------------------------------------------------ historia
   function commit() {
+    if (playing) stop();
     const snap = JSON.stringify(spec);
     if (snap === lastSnap) return;
     undo.push(lastSnap);
@@ -155,7 +161,7 @@
       tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
       const scope = tabs.parentElement;
       scope.querySelectorAll(':scope > [data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== b.dataset.tab));
-      if (b.dataset.tab === 'final') loadFinal();
+      if (b.dataset.tab === 'final') { if (playing) stop(); loadFinal(); }
     });
   });
   function showInsp(tab) { document.querySelector(`.ed-tabs[data-group="insp"] button[data-tab="${tab}"]`).click(); }
@@ -177,22 +183,57 @@
         img.src = url;
       })
       .catch((e) => toast(e.message, 'error'))
-      .finally(() => { frameBusy = false; $('edBusy').classList.remove('on'); if (framePending) refreshFrame(); if (playing) playStep(); });
+      .finally(() => { frameBusy = false; $('edBusy').classList.remove('on'); if (framePending) refreshFrame(); });
   }
   let frameTimer;
   const frameSoon = () => { clearTimeout(frameTimer); frameTimer = setTimeout(refreshFrame, 220); };
 
-  // odtwarzanie podglądu (klatka po klatce)
-  let playing = false, playT0 = 0, playH0 = 0;
-  function playStep() {
-    if (!playing) return;
-    const t = playH0 + (performance.now() - playT0) / 1000;
-    if (t >= total()) { stop(); head = 0; drawHead(); frameSoon(); return; }
-    head = t; drawHead(); refreshFrame();
+  // odtwarzanie: szybki render całego filmu z dźwiękiem (ten sam silnik co wynik końcowy)
+  let playing = false, draftKey = '', draftUrl = '', drafting = false;
+  const draft = $('edDraft');
+  async function play() {
+    if (playing) return stop();
+    if (drafting) return;
+    document.querySelector('.ed-tabs[data-group="stage"] button[data-tab="live"]').click();
+    const key = JSON.stringify(spec);
+    if (key !== draftKey) {
+      drafting = true; $('edPrev').hidden = false; $('edPlay').disabled = true;
+      const say = (m) => { $('edPrevMsg').textContent = m; const pc = /(\d+)%/.exec(m); $('edPrevBar').style.width = (pc ? 8 + pc[1] * 0.84 : /Miks|dźwięk|Zapis/.test(m) ? 95 : 5) + '%'; };
+      say('Przygotowuję podgląd…');
+      try {
+        const r = await runJob('/api/preview-video', { spec }, say);
+        draftKey = key; draftUrl = r.url; draft.src = r.url;
+      } catch (e) { toast(e.message, 'error'); return; } finally { drafting = false; $('edPrev').hidden = true; $('edPlay').disabled = false; }
+      if (JSON.stringify(spec) !== key) toast('Film zmienił się w trakcie - odtwarzam poprzednią wersję');
+    }
+    playing = true; $('edPlay').textContent = '❚❚';
+    draft.hidden = false;
+    draft.currentTime = head >= total() - 0.1 ? 0 : head;
+    try { await draft.play(); } catch (e) { stop(); return; }
+    const tick = () => {
+      if (!playing) return;
+      head = Math.min(draft.currentTime, total()); drawHead();
+      const box = $('edTlScroll'), x = L + head * pps;
+      if (x > box.scrollLeft + box.clientWidth - 60) box.scrollLeft = x - L - 40;
+      requestAnimationFrame(tick);
+    };
+    tick();
   }
-  function play() { if (playing) return stop(); playing = true; playT0 = performance.now(); playH0 = head >= total() - 0.05 ? 0 : head; $('edPlay').textContent = '❚❚'; playStep(); }
-  function stop() { playing = false; $('edPlay').textContent = '▶'; }
+  function stop() {
+    playing = false; draft.pause(); draft.hidden = true; $('edPlay').textContent = '▶';
+    sel = locate(head).i; renderTimeline(); renderInspector(); refreshFrame();
+  }
+  draft.addEventListener('ended', () => { if (playing) { head = 0; stop(); } });
   $('edPlay').onclick = play;
+
+  // kadr podglądu w proporcjach projektu
+  function fitStage() {
+    const [w, hh] = spec.format.split(':');
+    document.querySelectorAll('.ed-phone').forEach((e) => {
+      e.style.aspectRatio = `${w} / ${hh}`;
+      e.style.flex = +w > +hh ? '0 1 auto' : ''; e.style.width = +w > +hh ? '100%' : '';
+    });
+  }
 
   // ------------------------------------------------------------------ biblioteka (bin)
   function renderBin() {
@@ -227,7 +268,7 @@
     sc.background = Object.assign(sc.background, { type: 'asset', asset_id: a.id, start: 0 });
     if (a.kind === 'video') {
       sc.background.motion = 'none';
-      if (a.width && a.height && a.width > a.height) sc.background.fit = 'contain_blur';
+      if (a.width && a.height && a.width > a.height && spec.format !== '16:9') sc.background.fit = 'contain_blur';
       if (a.duration && a.duration < sc.duration) sc.duration = clamp(Math.round(a.duration * 10) / 10, minDur(), 30);
     } else if (sc.background.motion === 'none') sc.background.motion = 'zoom_in';
     commit(); renderAll();
@@ -264,17 +305,18 @@
       const bgStyle = a && a.thumb ? `background-image:url('${a.thumb}')` : `background:linear-gradient(160deg, ${sc.background.color || boot.brand.secondary}, ${sc.background.color2 || boot.brand.dark})`;
       const clip = h('div', { class: 'ed-clip' + (i === sel ? ' sel' : ''), style: `left:${L + st[i] * pps}px;width:${sc.duration * pps}px`, draggable: 'true' },
         h('div', { class: 'bg', style: bgStyle }),
-        h('div', { class: 'lbl' }, `${i + 1}. ${(sc.texts[0] && sc.texts[0].text) || (a ? a.name : 'Gradient')}`),
+        h('div', { class: 'lbl' }, `${i + 1}. ${(sc.texts[0] && sc.texts[0].text.replace(/\*/g, '')) || (a ? a.name : 'Gradient')}`),
         h('div', { class: 'dur' }, fmt(sc.duration) + ' s'),
         h('div', { class: 'grip', title: 'Przeciągnij, aby zmienić długość' }));
       clip.addEventListener('click', (e) => { if (e.target.classList.contains('grip')) return; selectScene(i, true); });
       clip.addEventListener('dragstart', (e) => { if (resizing) { e.preventDefault(); return; } e.dataTransfer.setData('text/scene', String(i)); e.dataTransfer.effectAllowed = 'move'; });
       clip.querySelector('.grip').addEventListener('pointerdown', (e) => startResize(e, i));
       tv.append(clip);
-      sc.texts.forEach((tx) => {
-        const s0 = st[i] + tx.start, e0 = st[i] + (tx.end == null ? sc.duration : tx.end);
-        const m = h('div', { class: 'ed-mark', style: `left:${L + s0 * pps}px;width:${Math.max(4, (e0 - s0) * pps)}px`, title: tx.text }, tx.text);
-        m.onclick = () => { selectScene(i, false); showInsp('texts'); };
+      sc.texts.forEach((tx, k) => {
+        const after = sc.texts.map((x) => x.start).filter((x) => x > tx.start + 0.05);  // nakładające się teksty pokazujemy jeden za drugim
+        const s0 = st[i] + tx.start, e0 = st[i] + Math.min(tx.end == null ? sc.duration : tx.end, ...after);
+        const m = h('div', { class: 'ed-mark', style: `left:${L + s0 * pps}px;width:${Math.max(4, (e0 - s0) * pps)}px`, title: tx.text }, tx.text.replace(/\*/g, ''));
+        m.onclick = () => { tsel = k; selectScene(i, false); head = st[i] + Math.min(tx.start + 0.7, sc.duration - 0.05); drawHead(); showInsp('texts'); };
         tt.append(m);
       });
     });
@@ -309,6 +351,7 @@
   // przewijanie głowicy kliknięciem w linijkę / pustą ścieżkę
   $('edTl').addEventListener('pointerdown', (e) => {
     if (e.target.closest('.ed-clip, .ed-mark, .ed-track-l')) return;
+    if (playing) stop();
     const rect = $('edTl').getBoundingClientRect();
     const move = (ev) => { head = clamp((ev.clientX - rect.left - L) / pps, 0, total()); drawHead(); frameSoon(); };
     move(e);
@@ -348,7 +391,7 @@
     const x0 = e.clientX, d0 = spec.scenes[i].duration;
     selectScene(i, false);
     const move = (ev) => {
-      spec.scenes[i].duration = clamp(Math.round((d0 + (ev.clientX - x0) / pps) * 10) / 10, minDur(), 30);
+      spec.scenes[i].duration = clamp(Math.round((d0 + (ev.clientX - x0) / pps) * 10) / 10, minDur(i), 30);
       renderTimeline();
     };
     const up = () => { resizing = false; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); fixTexts(spec.scenes[i]); commit(); renderAll(); };
@@ -365,7 +408,7 @@
     return { duration: 2.5, background: { type: 'gradient', motion: 'zoom_in', start: 0, fit: 'cover', speed: 1, audio_volume: 0 }, texts: [], dim: 0.25 };
   }
   $('edAddScene').onclick = () => { spec.scenes.splice(sel + 1, 0, newScene()); sel = sel + 1; commit(); selectScene(sel, true); renderAll(); };
-  $('edDupScene').onclick = () => { if (spec.scenes.length >= 40) return; spec.scenes.splice(sel + 1, 0, clone(spec.scenes[sel])); sel++; commit(); renderAll(); };
+  $('edDupScene').onclick = () => { if (spec.scenes.length >= 80) return; spec.scenes.splice(sel + 1, 0, clone(spec.scenes[sel])); sel++; commit(); renderAll(); };
   $('edDelScene').onclick = () => {
     if (spec.scenes.length <= 1) return toast('Film musi mieć co najmniej jedną scenę', 'error');
     spec.scenes.splice(sel, 1); sel = clamp(sel, 0, spec.scenes.length - 1); commit(); renderAll();
@@ -390,6 +433,75 @@
     renderTimeline(); renderInspector(); frameSoon();
   }
 
+  // ------------------------------------------------------------------ wybór z galerii
+  const labelOf = (list, key) => { const x = list.find((i) => i[0] === key); return x ? x[1] : key; };
+  const asItems = (list) => list.map(([key, label, group]) => ({ key, label, group }));
+
+  /** Przycisk z miniaturą otwierający galerię. */
+  function picker(title, kind, list, value, onpick, o = {}) {
+    const auto = o.auto && !value;
+    const b = h('button', { type: 'button', class: 'fxbtn' + (o.wide ? ' wide' : '') },
+      auto ? null : h('img', { src: RFGallery.thumb(kind, value), alt: '', loading: 'lazy' }),
+      h('span', { class: 'grow' }, auto ? o.auto : labelOf(list, value)));
+    b.onclick = async () => {
+      const items = asItems(list);
+      if (o.auto) items.unshift({ key: '', label: o.auto, group: '' });
+      const v = await RFGallery.open({ title, kind, items, groups: o.groups, value: value || '', wide: o.wide });
+      if (v !== undefined) onpick(v);
+    };
+    return b;
+  }
+
+  let fontCache = null;
+  async function allFonts() {
+    if (!fontCache) fontCache = await api('/api/fonts', null, 'GET');
+    return fontCache;
+  }
+  const fontLabel = (key) => { const f = (fontCache || O.fonts).find((x) => x.key === key); return f ? f.label : String(key).replace(/^\w+:/, '').replace(/\.\w+$/, ''); };
+
+  function fontPicker(value, onpick, autoLabel) {
+    const b = h('button', { type: 'button', class: 'fxbtn font' },
+      value ? h('img', { src: RFGallery.fontImg(value, fontLabel(value)), alt: fontLabel(value), title: fontLabel(value) }) : null,
+      h('span', { class: 'grow' }, value ? '' : autoLabel));
+    b.onclick = async () => {
+      b.disabled = true;
+      let fonts;
+      try { fonts = await allFonts(); } catch (e) { toast(e.message, 'error'); return; } finally { b.disabled = false; }
+      const file = h('input', { type: 'file', accept: '.ttf,.otf', hidden: true });
+      const extra = h('div', { class: 'row', style: 'gap:8px;margin-bottom:14px' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => file.click() }, '+ Dodaj własną czcionkę (TTF / OTF)'), file,
+        h('small', { class: 'muted' }, 'Pokazujemy tylko kroje z polskimi znakami. Sprawdź licencję własnej czcionki, jeśli film jest reklamą.'));
+      file.onchange = async () => {
+        const fd = new FormData(); fd.append('file', file.files[0]);
+        const r = await fetch('/api/fonts', { method: 'POST', body: fd });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'Nie udało się dodać czcionki'); return; }
+        fontCache = null; await allFonts();
+        document.querySelector('dialog.gal').close();
+        onpick(d.key); toast('Dodano czcionkę ' + d.label, 'ok');
+      };
+      const cats = [...new Set(fonts.map((f) => f.category))];
+      const items = fonts.map((f) => ({ key: f.key, label: f.label, group: f.category }));
+      if (autoLabel) items.unshift({ key: '', label: autoLabel, group: '' });
+      const v = await RFGallery.open({ title: 'Krój pisma', kind: 'font', items, groups: cats.map((c) => [c, c]), value: value || '', extra });
+      if (v !== undefined) onpick(v || null);
+    };
+    return b;
+  }
+
+  function color(label, value, fallback, onchange) {
+    const i = h('input', { type: 'color', value: value || fallback || '#ffffff' });
+    i.addEventListener('input', () => onchange(i.value, false));
+    i.addEventListener('change', () => onchange(i.value, true));
+    return h('div', { class: 'ed-color' + (value ? '' : ' auto'), title: value ? value : 'Automatyczny' }, label, i,
+      value ? h('button', { type: 'button', title: 'Przywróć automatyczny', onclick: () => onchange(null, true) }, '✕') : null);
+  }
+  function check(label, value, onchange) {
+    const c = h('input', { type: 'checkbox', checked: !!value });
+    c.onchange = () => onchange(c.checked);
+    return h('label', { class: 'check' }, c, ' ' + label);
+  }
+
   // ------------------------------------------------------------------ inspektor: scena
   const changed = (final = true) => { if (final) commit(); renderTimeline(); frameSoon(); };
 
@@ -398,20 +510,41 @@
     const sc = spec.scenes[sel]; if (!sc) return;
     const bg = sc.background;
     const a = bg.type === 'asset' ? assetById(bg.asset_id) : null;
+    const redo_ = () => { changed(); renderScene(); };
     box.append(h('h3', {}, `Scena ${sel + 1} z ${spec.scenes.length}`));
     box.append(field('Długość', slider(minDur(), 15, 0.1, sc.duration, (v, fin) => { sc.duration = v; fixTexts(sc); changed(fin); }, ' s')));
+    if (sel > 0) {
+      box.append(field('Przejście do tej sceny', picker('Przejście między scenami', 'transition', O.transitions, sc.transition, (v) => {
+        sc.transition = v || null; sc.transition_duration = null; redo_();
+      }, { groups: O.transitionGroups, auto: 'Jak w projekcie: ' + labelOf(O.transitions, spec.transition) })));
+      const tr = trInto(sel);
+      if (tr !== 'cut' && tr !== 'punch') box.append(field('Długość przejścia', slider(0.08, 1.4, 0.02, cutDur(sel), (v, fin) => { sc.transition_duration = v; changed(fin); }, ' s')));
+    }
+    sc.effects = sc.effects || [];
+    box.append(h('div', { class: 'field' }, h('label', {}, 'Efekty sceny'),
+      sc.effects.length ? h('div', { class: 'chips' }, sc.effects.map((k) => h('span', { class: 'fxchip' }, labelOf(O.effects, k),
+        h('button', { type: 'button', title: 'Usuń efekt', onclick: () => { sc.effects = sc.effects.filter((x) => x !== k); redo_(); } }, '✕')))) : null,
+      h('button', { type: 'button', class: 'btn sm', style: 'width:100%', onclick: async () => {
+        const v = await RFGallery.open({ title: 'Efekty sceny', kind: 'effect', items: asItems(O.effects), groups: O.effectGroups, value: sc.effects, multi: true, max: 8 });
+        if (v) { sc.effects = v; redo_(); }
+      } }, '+ Wybierz efekty')));
+    if (sc.effects.length) box.append(field('Siła efektów', slider(0.1, 2, 0.05, sc.fx_strength == null ? 1 : sc.fx_strength, (v, fin) => { sc.fx_strength = v; changed(fin); }, '×')));
+
+    box.append(h('h3', { style: 'margin-top:16px' }, 'Obraz'));
     box.append(field('Tło', select([['asset', 'Zdjęcie / klip'], ['gradient', 'Gradient marki'], ['color', 'Jednolity kolor']], bg.type, (v) => {
       bg.type = v; if (v === 'asset' && !bg.asset_id) { toast('Wybierz zdjęcie lub klip z panelu Media'); bg.type = 'gradient'; }
       commit(); renderAll();
     })));
     if (bg.type === 'asset' && a) {
       box.append(h('div', { class: 'ed-current' }, h('div', { class: 'th', style: `background-image:url('${a.thumb}')` }), h('div', {}, h('b', {}, a.name), h('br'), h('small', { class: 'muted' }, a.kind === 'video' ? 'Klip ' + fmt(a.duration || 0) + ' s' : 'Zdjęcie'))));
-      box.append(field('Kadrowanie', select(O.fits, bg.fit, (v) => { bg.fit = v; changed(); })));
-      if (a.kind === 'image') box.append(field('Ruch kamery', select(O.motions, bg.motion, (v) => { bg.motion = v; changed(); })));
+      box.append(field('Kadr', picker('Sposób pokazania ujęcia', 'fit', O.fits, bg.fit || 'cover', (v) => { bg.fit = v; redo_(); })));
+      box.append(field('Ruch kamery', picker('Ruch kamery', 'motion', O.motions, bg.motion, (v) => { bg.motion = v; redo_(); })));
       if (a.kind === 'video') {
         const maxStart = Math.max(0, (a.duration || 0) - 0.5);
         box.append(field('Początek fragmentu', slider(0, maxStart || 0.1, 0.1, bg.start, (v, fin) => { bg.start = v; changed(fin); }, ' s')));
-        box.append(field('Prędkość', select([[0.25, '0,25× (mocne zwolnienie)'], [0.5, '0,5× (zwolnienie)'], [0.75, '0,75×'], [1, '1× (normalnie)'], [1.25, '1,25×'], [1.5, '1,5×'], [2, '2× (przyspieszenie)'], [3, '3×'], [4, '4×']], bg.speed, (v) => { bg.speed = +v; changed(); })));
+        box.append(field('Prędkość', select([[0.25, '0,25× (mocne zwolnienie)'], [0.5, '0,5× (zwolnienie)'], [0.75, '0,75×'], [1, '1× (normalnie)'], [1.25, '1,25×'], [1.5, '1,5×'], [2, '2× (przyspieszenie)'], [3, '3×'], [4, '4×']], bg.speed, (v) => { bg.speed = +v; changed(); }), 'zwolnienia są płynne - brakujące klatki są dorysowywane'));
+        box.append(field('Rampa prędkości', select(O.ramps, bg.ramp || 'none', (v) => { bg.ramp = v; changed(); })));
+        box.append(check('Stabilizacja drżącego nagrania', bg.stabilize, (v) => { bg.stabilize = v; changed(); }));
         box.append(field('Oryginalny dźwięk klipu', slider(0, 2, 0.05, bg.audio_volume || 0, (v, fin) => { bg.audio_volume = v; if (fin) commit(); }), 'np. mowa do kamery'));
         box.append(h('button', { class: 'btn sm', onclick: () => silenceCut(a) }, '✂ Wytnij pauzy z tego klipu'));
       }
@@ -422,24 +555,7 @@
       c2.addEventListener('input', () => { bg.color2 = c2.value; changed(false); }); c2.addEventListener('change', () => commit());
       box.append(field('Kolory', h('div', { class: 'row' }, c1, bg.type === 'gradient' ? c2 : null, h('button', { class: 'btn sm ghost', onclick: () => { delete bg.color; delete bg.color2; commit(); renderAll(); } }, 'Kolory marki'))));
     }
-    if (bg.type === 'asset' && a && a.kind === 'video') {
-      box.append(field('Rampa prędkości', select(O.ramps, bg.ramp || 'none', (v) => { bg.ramp = v; changed(); }), 'zwolnienie w kulminacji ujęcia'));
-    }
-    if (sel > 0) {
-      box.append(h('h3', { style: 'margin-top:14px' }, 'Wejście w scenę'));
-      box.append(field('Przejście', select([['', 'Jak w projekcie'], ...O.transitions], sc.transition || '', (v) => {
-        sc.transition = v || null; sc.transition_duration = null; changed(); renderScene();
-      })));
-      const tr = trInto(sel);
-      if (tr !== 'cut' && tr !== 'punch') box.append(field('Długość przejścia', slider(0.08, 1.2, 0.02, cutDur(sel), (v, fin) => { sc.transition_duration = v; changed(fin); }, ' s')));
-    }
-    sc.effects = sc.effects || [];
-    box.append(field('Efekty sceny', h('div', { class: 'row', style: 'gap:6px' }, ...O.effects.map(([k, l]) => {
-      const cb = h('input', { type: 'checkbox', checked: sc.effects.includes(k) });
-      cb.onchange = () => { sc.effects = cb.checked ? [...sc.effects, k] : sc.effects.filter((x) => x !== k); changed(); };
-      return h('label', { class: 'check', style: 'font-size:12.5px' }, cb, ' ' + l);
-    }))));
-    box.append(field('Filtr', select([['', 'Jak w projekcie'], ...O.looks], bg.look || '', (v) => { bg.look = v || null; changed(); })));
+    box.append(field('Filtr tej sceny', picker('Filtr kolorystyczny', 'look', O.looks, bg.look, (v) => { bg.look = v || null; redo_(); }, { auto: 'Jak w projekcie: ' + labelOf(O.looks, spec.look) })));
     box.append(field('Przyciemnienie pod tekst', slider(0, 0.85, 0.05, sc.dim, (v, fin) => { sc.dim = v; changed(fin); })));
   }
 
@@ -457,57 +573,175 @@
   }
 
   // ------------------------------------------------------------------ inspektor: teksty
+  let tsel = 0;  // tekst edytowany w panelu i przesuwany na podglądzie
+  const TEXT_LOOK = ['preset', 'font', 'weight', 'size', 'color', 'color2', 'accent_color', 'box_color', 'effect', 'box', 'uppercase', 'letter_spacing',
+    'line_spacing', 'align', 'rotation', 'animation', 'animation_out', 'animation_speed', 'loop'];
+  const presetLabel = (k) => (O.presets[k] ? O.presets[k].label : k);
+  // wartość faktyczna: własna -> z gotowego stylu -> z roli tekstu
+  const eff = (tx, name, dflt) => {
+    if (tx[name] != null) return tx[name];
+    const p = tx.preset && O.presets[tx.preset];
+    if (p && p[name] != null) return p[name];
+    const r = O.roles[tx.style || 'title'] || {};
+    const key = { uppercase: 'upper' }[name] || name;
+    return r[key] != null ? r[key] : dflt;
+  };
+
   function renderTexts() {
     const box = $('edTexts'); box.innerHTML = '';
     const sc = spec.scenes[sel]; if (!sc) return;
+    tsel = clamp(tsel, 0, Math.max(0, sc.texts.length - 1));
     box.append(h('h3', {}, `Teksty w scenie ${sel + 1}`));
     sc.texts.forEach((tx, k) => {
-      const ta = h('textarea', { rows: 2, maxlength: 400 }, tx.text);
-      ta.addEventListener('input', () => { tx.text = ta.value || ' '; changed(false); });
-      ta.addEventListener('change', () => { if (!ta.value.trim()) { ta.value = 'Tekst'; tx.text = 'Tekst'; } commit(); });
-      box.append(h('div', { class: 'ed-text' },
-        h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, 'Tekst ' + (k + 1)),
-          h('div', { class: 'row', style: 'gap:4px' },
-            k > 0 ? h('button', { class: 'btn sm ghost', title: 'W górę', onclick: () => { sc.texts.splice(k - 1, 0, sc.texts.splice(k, 1)[0]); commit(); renderAll(); } }, '↑') : null,
-            h('button', { class: 'btn sm ghost', title: 'Usuń', onclick: () => { sc.texts.splice(k, 1); commit(); renderAll(); } }, '✕'))),
-        ta,
-        h('div', { class: 'grid g2' },
-          field('Styl', select(O.styles, tx.style || 'title', (v) => { tx.style = v; changed(); })),
-          field('Pozycja', select(O.positions, tx.position || 'center', (v) => { tx.position = v; changed(); })),
-          field('Animacja', select(O.animations, tx.animation || 'fade', (v) => { tx.animation = v; changed(); })),
-          field('Od / do (s)', h('div', { class: 'row', style: 'gap:4px' },
-            num(tx.start || 0, 0.1, 0, sc.duration - 0.1, (v) => { tx.start = v; fixTexts(sc); changed(); }),
-            num(tx.end == null ? '' : tx.end, 0.1, 0.1, sc.duration, (v) => { tx.end = v >= sc.duration - 0.01 ? null : v; fixTexts(sc); changed(); }))))));
+      const open = k === tsel;
+      const card = h('div', { class: 'ed-text' + (open ? ' on' : '') },
+        h('div', { class: 'ed-text-h', onclick: (e) => { if (e.target.closest('button')) return; tsel = k; renderTexts(); } },
+          h('b', {}, `${k + 1}. ${tx.text.replace(/\*/g, '')}`),
+          k > 0 ? h('button', { class: 'btn sm ghost', title: 'W górę', onclick: () => { sc.texts.splice(k - 1, 0, sc.texts.splice(k, 1)[0]); tsel = k - 1; commit(); renderAll(); } }, '↑') : null,
+          h('button', { class: 'btn sm ghost', title: 'Duplikuj', onclick: () => { if (sc.texts.length < 6) { sc.texts.splice(k + 1, 0, clone(tx)); tsel = k + 1; commit(); renderAll(); } } }, '⧉'),
+          h('button', { class: 'btn sm ghost', title: 'Usuń tekst', onclick: () => { sc.texts.splice(k, 1); commit(); renderAll(); } }, '✕')));
+      if (open) textEditor(card, sc, tx);
+      box.append(card);
     });
     if (sc.texts.length < 6) {
       box.append(h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
-        ...[['hook', 'Haczyk', 'pop'], ['title', 'Tytuł', 'slide_up'], ['body', 'Akapit', 'fade'], ['price', 'Cena', 'pop'], ['cta', 'CTA', 'pop'], ['badge', 'Etykieta', 'fade']].map(([st, l, an]) =>
+        ...[['hook', 'Haczyk', 'viral'], ['title', 'Tytuł', 'minimal'], ['body', 'Akapit', null], ['price', 'Cena', null], ['cta', 'CTA', null], ['badge', 'Etykieta', null]].map(([st, l, preset]) =>
           h('button', { class: 'btn sm', onclick: () => {
             const pos = { hook: 'upper', title: 'center', body: 'center', price: 'center', cta: 'lower', badge: 'top' }[st];
-            sc.texts.push({ text: { hook: 'MOCNY HACZYK', price: '199 zł|129 zł', cta: 'Link w bio' }[st] || l, style: st, position: pos, animation: an, start: 0, end: null });
+            const tx = { text: { hook: 'MOCNY *HACZYK*', price: '199 zł|129 zł', cta: 'Link w bio' }[st] || l, style: st, position: pos, start: 0 };
+            if (preset) tx.preset = preset; else tx.animation = st === 'body' || st === 'badge' ? 'blur_in' : 'elastic';
+            sc.texts.push(tx); tsel = sc.texts.length - 1;
             commit(); renderAll();
           } }, '+ ' + l))));
     }
-    box.append(h('p', { class: 'ed-hint' }, 'Cena z przekreśleniem: „199 zł|129 zł”. Tekst nie wejdzie w strefę przycisków aplikacji - system pilnuje bezpiecznych marginesów.'));
+    box.append(h('p', { class: 'ed-hint' }, 'Tekst przesuniesz myszą wprost na podglądzie. Słowo w *gwiazdkach* dostaje kolor wyróżnienia. Cena z przekreśleniem: „199 zł|129 zł”.'));
   }
+
+  function textEditor(card, sc, tx) {
+    const again = () => { changed(); renderTexts(); };
+    const set = (name, v, fin = true, redraw = false) => { if (v == null || v === '') delete tx[name]; else tx[name] = v; changed(fin); if (redraw) renderTexts(); };
+    const ta = h('textarea', { rows: 2, maxlength: 400 }); ta.value = tx.text;
+    ta.addEventListener('input', () => { tx.text = ta.value || ' '; changed(false); });
+    ta.addEventListener('change', () => { if (!ta.value.trim()) { ta.value = 'Tekst'; tx.text = 'Tekst'; } commit(); });
+    const mark = h('button', { class: 'btn sm', type: 'button', title: 'Zaznacz słowo w polu i kliknij, aby je wyróżnić', onclick: () => {
+      const s = ta.selectionStart, e = ta.selectionEnd;
+      if (s === e) return toast('Zaznacz najpierw słowo w polu tekstu');
+      const part = ta.value.slice(s, e);
+      ta.value = part.includes('*') ? ta.value.slice(0, s) + part.replace(/\*/g, '') + ta.value.slice(e) : ta.value.slice(0, s) + '*' + part.trim() + '*' + (part.endsWith(' ') ? ' ' : '') + ta.value.slice(e);
+      tx.text = ta.value; changed();
+    } }, '★ Wyróżnij');
+
+    const preset = h('button', { type: 'button', class: 'fxbtn wide' }, tx.preset ? h('img', { src: RFGallery.thumb('preset', tx.preset), alt: '' }) : null,
+      h('span', { class: 'grow' }, tx.preset ? presetLabel(tx.preset) : 'Wybierz gotowy styl…'));
+    preset.onclick = async () => {
+      const items = [{ key: '', label: 'Bez gotowego stylu' }, ...Object.entries(O.presets).map(([key, p]) => ({ key, label: p.label }))];
+      const v = await RFGallery.open({ title: 'Gotowe style tekstu', kind: 'preset', items, value: tx.preset || '', wide: true });
+      if (v === undefined) return;
+      TEXT_LOOK.forEach((n) => delete tx[n]);
+      if (v) tx.preset = v;
+      again();
+    };
+
+    card.append(ta, h('div', { class: 'row' }, mark), field('Gotowy styl', preset),
+      field('Czcionka', fontPicker(tx.font || (tx.preset && O.presets[tx.preset].font) || null, (v) => { set('font', v, true, true); }, 'Domyślna')),
+      field('Wielkość', slider(0.3, 4, 0.05, eff(tx, 'size', 1) > 4 ? 1 : eff(tx, 'size', 1), (v, fin) => set('size', v, fin), '×')),
+      h('div', { class: 'ed-colors' },
+        color('Tekst', eff(tx, 'color', null), '#ffffff', (v, fin) => set('color', v, fin, fin)),
+        color('Wyróżnienie', eff(tx, 'accent_color', null), boot.brand.accent, (v, fin) => set('accent_color', v, fin, fin)),
+        color('Drugi kolor', eff(tx, 'color2', null), boot.brand.primary, (v, fin) => set('color2', v, fin, fin)),
+        color('Tło napisu', eff(tx, 'box_color', null), boot.brand.primary, (v, fin) => set('box_color', v, fin, fin))),
+      h('div', { class: 'grid g2' },
+        field('Efekt liter', picker('Efekt liter', 'texteffect', O.textEffects, eff(tx, 'effect', 'shadow'), (v) => set('effect', v, true, true), { wide: true })),
+        field('Tło napisu', picker('Tło napisu', 'box', O.boxes, eff(tx, 'box', 'none'), (v) => set('box', v, true, true), { wide: true })),
+        field('Wejście', picker('Animacja wejścia', 'animation', O.animations, eff(tx, 'animation', 'fade'), (v) => set('animation', v, true, true), { wide: true })),
+        field('Ruch w trakcie', picker('Ruch napisu w trakcie sceny', 'loop', O.loops, eff(tx, 'loop', 'none'), (v) => set('loop', v, true, true), { wide: true })),
+        field('Wyjście', picker('Animacja wyjścia', 'out', O.outs, eff(tx, 'animation_out', 'auto'), (v) => set('animation_out', v, true, true), { wide: true })),
+        field('Od / do (s)', h('div', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' },
+          num(tx.start || 0, 0.1, 0, sc.duration - 0.1, (v) => { tx.start = v; fixTexts(sc); changed(); }),
+          num(tx.end == null ? '' : tx.end, 0.1, 0.1, sc.duration, (v) => { tx.end = v >= sc.duration - 0.01 ? null : v; fixTexts(sc); changed(); })))),
+      h('details', { class: 'ed-more', open: textEditor.more, ontoggle: (e) => { textEditor.more = e.target.open; } }, h('summary', {}, 'Więcej ustawień: położenie, obrót, odstępy'),
+        h('div', { class: 'grid g2' },
+          field('Rola', select(O.styles, tx.style || 'title', (v) => { tx.style = v; again(); })),
+          field('Położenie', select([...(tx.x != null || tx.y != null ? [['', 'Własne (przesunięte)']] : []), ...O.positions], tx.x != null || tx.y != null ? '' : tx.position || 'center', (v) => {
+            if (!v) return; tx.position = v; delete tx.x; delete tx.y; again();
+          })),
+          field('Wyrównanie', select([['left', 'Do lewej'], ['center', 'Do środka'], ['right', 'Do prawej']], eff(tx, 'align', 'center'), (v) => set('align', v))),
+          field('Wielkie litery', select([['', 'Wg stylu'], ['1', 'Tak'], ['0', 'Nie']], tx.uppercase == null ? '' : tx.uppercase ? '1' : '0', (v) => set('uppercase', v === '' ? null : v === '1'))),
+          field('Grubość', select([['', 'Wg stylu'], [300, 'Cienka'], [400, 'Zwykła'], [600, 'Półgruba'], [700, 'Gruba'], [800, 'Bardzo gruba'], [900, 'Czarna']], tx.weight || '', (v) => set('weight', v ? +v : null)))),
+        field('Obrót', slider(-45, 45, 1, eff(tx, 'rotation', 0), (v, fin) => set('rotation', v, fin), '°')),
+        field('Odstęp liter', slider(-0.1, 0.6, 0.01, eff(tx, 'letter_spacing', 0), (v, fin) => set('letter_spacing', v, fin))),
+        field('Odstęp linii', slider(0.7, 2, 0.05, eff(tx, 'line_spacing', 1), (v, fin) => set('line_spacing', v, fin))),
+        field('Szerokość pola', slider(0.2, 1, 0.02, tx.max_width || 0.86, (v, fin) => set('max_width', v, fin))),
+        field('Tempo animacji', slider(0.3, 3, 0.1, tx.animation_speed || 1, (v, fin) => set('animation_speed', v, fin), '×'))),
+      sc.texts.length > 1 || spec.scenes.length > 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => {
+        const look = {}; TEXT_LOOK.forEach((n) => { if (tx[n] != null) look[n] = tx[n]; });
+        let n = 0;
+        spec.scenes.forEach((s) => s.texts.forEach((t) => { if (t !== tx && (t.style || 'title') === (tx.style || 'title')) { TEXT_LOOK.forEach((q) => delete t[q]); Object.assign(t, look); n++; } }));
+        commit(); renderAll(); toast(n ? `Zastosowano do ${n} innych tekstów tej samej roli` : 'Nie ma innych tekstów tej roli', 'ok');
+      } }, 'Zastosuj ten wygląd w całym filmie') : null);
+  }
+
+  // przesuwanie tekstu myszą na podglądzie
+  const POS_Y = { top: 0.13, upper: 0.28, center: 0.47, lower: 0.68, bottom: 0.82 };
+  const drag = $('edDrag');
+  const textY = (t) => (t.y != null ? t.y : POS_Y[t.position || 'center']);
+  drag.addEventListener('pointermove', () => { const sc = spec.scenes[locate(head).i]; drag.classList.toggle('can', !!(sc && sc.texts.length)); });
+  drag.addEventListener('pointerdown', (e) => {
+    if (playing) return;
+    const { i, local } = locate(head);
+    const sc = spec.scenes[i], r = drag.getBoundingClientRect();
+    const fy = (e.clientY - r.top) / r.height;
+    const vis = sc.texts.map((t, k) => ({ t, k })).filter(({ t }) => local >= t.start - 0.05 && (t.end == null || local < t.end));
+    if (!vis.length) return;
+    const { t, k } = vis.reduce((a, b) => (Math.abs(textY(b.t) - fy) < Math.abs(textY(a.t) - fy) ? b : a));
+    if (Math.abs(textY(t) - fy) > 0.2) return;
+    e.preventDefault(); drag.setPointerCapture(e.pointerId);
+    const x0 = t.x != null ? t.x : 0.5, y0 = textY(t), cx = e.clientX, cy = e.clientY;
+    let moved = false;
+    const snap = (v) => (Math.abs(v - 0.5) < 0.015 ? 0.5 : Math.round(v * 1000) / 1000);
+    const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - cx, ev.clientY - cy) < 4) return;
+      moved = true;
+      t.x = snap(clamp(x0 + (ev.clientX - cx) / r.width, 0.03, 0.97));
+      t.y = snap(clamp(y0 + (ev.clientY - cy) / r.height, 0.03, 0.97));
+      $('edGuideV').classList.toggle('on', t.x === 0.5); $('edGuideH').classList.toggle('on', t.y === 0.5);
+      refreshFrame();
+    };
+    const up = () => {
+      drag.removeEventListener('pointermove', move); drag.removeEventListener('pointerup', up); drag.removeEventListener('pointercancel', up);
+      $('edGuideV').classList.remove('on'); $('edGuideH').classList.remove('on');
+      tsel = k; sel = i;
+      if (moved) commit();
+      renderTimeline(); renderInspector(); showInsp('texts');
+      if (moved) refreshFrame();
+    };
+    drag.addEventListener('pointermove', move); drag.addEventListener('pointerup', up); drag.addEventListener('pointercancel', up);
+  });
 
   // ------------------------------------------------------------------ inspektor: projekt
   function renderProject() {
     const box = $('edProject'); box.innerHTML = '';
-    box.append(h('h3', {}, 'Projekt'));
-    box.append(field('Przejścia między scenami', select(O.transitions, spec.transition, (v) => { spec.transition = v; changed(); }), 'domyślne - każda scena może mieć własne'));
-    if (spec.transition !== 'none' && spec.transition !== 'cut') box.append(field('Długość przejścia', slider(0.1, 1, 0.05, spec.transition_duration, (v, fin) => { spec.transition_duration = v; changed(fin); }, ' s')));
-    const sfx = h('input', { type: 'checkbox', checked: spec.auto_sfx !== false });
-    sfx.onchange = () => { spec.auto_sfx = sfx.checked; changed(); };
-    box.append(h('label', { class: 'check' }, sfx, ' Sound design przejść (whoosh, uderzenia)'));
-    const lb = h('input', { type: 'checkbox', checked: !!spec.letterbox });
-    lb.onchange = () => { spec.letterbox = lb.checked; changed(); };
-    box.append(h('label', { class: 'check' }, lb, ' Kinowe pasy'));
+    const redo_ = () => { changed(); renderProject(); };
+    box.append(h('h3', {}, 'Styl całego filmu'));
+    box.append(h('button', { type: 'button', class: 'btn primary', style: 'width:100%', onclick: async () => {
+      const items = O.editStyles.map((s) => ({ key: s.key, label: s.label, hint: s.hint, color: s.color }));
+      const v = await RFGallery.open({ title: 'Styl montażu - jednym kliknięciem', kind: 'tone', items });
+      if (!v) return;
+      try {
+        const r = await api('/api/restyle', { spec, style: v, seed: 1 + Math.floor(Math.random() * 9999) });
+        spec = normalize(r.spec); commit(); renderAll(); toast(`Styl „${r.label}” nałożony. Cofniesz go skrótem Ctrl+Z`, 'ok');
+      } catch (e) { toast(e.message, 'error'); }
+    } }, '✦ Nałóż styl montażu'));
+    box.append(h('p', { class: 'ed-hint' }, 'Zmienia przejścia, efekty, filtr, kadry i napisy. Ujęcia, treść, długości i muzyka zostają bez zmian.'));
+    box.append(field('Format', select(O.formats, spec.format, (v) => { spec.format = v; commit(); renderAll(); })));
+    box.append(field('Filtr', picker('Filtr kolorystyczny', 'look', O.looks, spec.look, (v) => { spec.look = v; redo_(); })));
+    if (spec.look !== 'none') box.append(field('Siła filtra', slider(0, 1, 0.05, spec.look_strength == null ? 1 : spec.look_strength, (v, fin) => { spec.look_strength = v; changed(fin); })));
+    box.append(field('Wyrównanie ujęć', slider(0, 1, 0.05, spec.auto_grade || 0, (v, fin) => { spec.auto_grade = v; changed(fin); }), 'ekspozycja i biel - różne nagrania wyglądają jak z jednej kamery'));
+    box.append(field('Domyślne przejście', picker('Domyślne przejście', 'transition', O.transitions, spec.transition, (v) => { spec.transition = v; redo_(); }, { groups: O.transitionGroups })));
+    if (!(spec.transition in O.designerDur) && spec.transition !== 'none') box.append(field('Długość przejścia', slider(0.1, 1, 0.05, spec.transition_duration, (v, fin) => { spec.transition_duration = v; changed(fin); }, ' s')));
     box.append(field('Ziarno filmowe', slider(0, 1, 0.05, spec.grain || 0, (v, fin) => { spec.grain = v; changed(fin); })));
-    box.append(field('Filtr całego filmu', select(O.looks, spec.look, (v) => { spec.look = v; changed(); })));
-    const pb = h('input', { type: 'checkbox', checked: !!spec.progress_bar });
-    pb.onchange = () => { spec.progress_bar = pb.checked; changed(); };
-    box.append(h('label', { class: 'check' }, pb, ' Pasek postępu u góry'));
+    box.append(check('Kinowe pasy', spec.letterbox, (v) => { spec.letterbox = v; changed(); }));
+    box.append(check('Pasek postępu u góry', spec.progress_bar, (v) => { spec.progress_bar = v; changed(); }));
     box.append(field('Logo (znak wodny)', select([['', 'Wg profilu marki'], ['1', 'Pokaż'], ['0', 'Ukryj']], spec.watermark == null ? '' : spec.watermark ? '1' : '0', (v) => { spec.watermark = v === '' ? null : v === '1'; changed(); })));
 
     box.append(h('h3', { style: 'margin-top:14px' }, '♪ Muzyka'));
@@ -517,9 +751,7 @@
       const m = spec.music;
       box.append(field('Głośność', slider(0, 2, 0.05, m.volume, (v, fin) => { m.volume = v; if (fin) commit(); })));
       box.append(field('Start utworu od', slider(0, Math.max(1, ((assetById(m.asset_id) || {}).duration || 60) - 3), 0.5, m.start || 0, (v, fin) => { m.start = v; if (fin) commit(); }, ' s')));
-      const bs = h('input', { type: 'checkbox', checked: !!spec.beat_sync });
-      bs.onchange = () => { spec.beat_sync = bs.checked; commit(); };
-      box.append(h('label', { class: 'check' }, bs, ' Cięcia na beat muzyki'));
+      box.append(check('Cięcia na beat muzyki', spec.beat_sync, (v) => { spec.beat_sync = v; commit(); }));
       const bpm = h('small', { class: 'muted' });
       box.append(h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: async () => {
         bpm.textContent = 'Analizuję…';
@@ -527,11 +759,24 @@
           const r = await api(`/api/assets/${m.asset_id}/beats?start=${m.start || 0}`, null, 'GET');
           const beat = 60 / r.bpm;
           bpm.textContent = `${fmt(r.bpm, 0)} BPM · beat ${fmt(beat, 2)} s · scena na 4 beaty = ${fmt(beat * 4, 2)} s`;
-          bpm.dataset.beat = beat;
         } catch (e) { bpm.textContent = e.message; }
       } }, 'Zbadaj tempo'), bpm));
     }
-    box.append(h('h3', { style: 'margin-top:14px' }, '🎙 Lektor'));
+
+    box.append(h('h3', { style: 'margin-top:14px' }, 'Efekty dźwiękowe'));
+    box.append(check('Automatyczne dźwięki pod przejścia, efekty i napisy', spec.auto_sfx, (v) => { spec.auto_sfx = v; changed(); }));
+    spec.sfx = spec.sfx || [];
+    spec.sfx.forEach((c, k) => box.append(h('div', { class: 'ed-sub', style: 'grid-template-columns:1fr 62px 62px 30px;margin-top:4px' },
+      select(O.sfx, c.kind, (v) => { c.kind = v; commit(); }),
+      num(c.at, 0.1, 0, 180, (v) => { c.at = v; commit(); }),
+      num(c.volume == null ? 0.8 : c.volume, 0.1, 0, 2, (v) => { c.volume = v; commit(); }),
+      h('button', { class: 'btn sm ghost', title: 'Usuń', onclick: () => { spec.sfx.splice(k, 1); commit(); renderProject(); } }, '✕'))));
+    const kind = select(O.sfx, 'impact', () => {});
+    box.append(h('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:nowrap' }, kind, h('button', { class: 'btn sm', style: 'white-space:nowrap', onclick: () => {
+      spec.sfx.push({ kind: kind.value, at: Math.round(head * 100) / 100, volume: 0.8 }); spec.sfx.sort((x, y) => x.at - y.at); commit(); renderProject();
+    } }, '+ W miejscu głowicy')));
+
+    box.append(h('h3', { style: 'margin-top:14px' }, 'Lektor'));
     box.append(field('Nagranie', select([['', 'Bez lektora'], ...audios.map((x) => [x.id, x.name])], spec.voiceover ? spec.voiceover.asset_id : '', (v) => { spec.voiceover = v ? Object.assign({ volume: 1, start: 0 }, spec.voiceover || {}, { asset_id: v }) : null; commit(); renderAll(); })));
     if (spec.voiceover) box.append(field('Głośność', slider(0, 2, 0.05, spec.voiceover.volume, (v, fin) => { spec.voiceover.volume = v; if (fin) commit(); })));
     box.append(h('p', { class: 'ed-hint' }, 'Muzyka automatycznie cichnie pod lektorem i mową z klipów.'));
@@ -540,11 +785,18 @@
   // ------------------------------------------------------------------ inspektor: napisy
   function renderSubs() {
     const box = $('edSubs'); box.innerHTML = '';
+    const set = (name, v, fin = true, redraw = false) => { spec[name] = v; changed(fin); if (redraw) renderSubs(); };
     box.append(h('h3', {}, 'Napisy'));
-    box.append(h('div', { class: 'grid g2' },
-      field('Styl', select(O.subStyles, spec.subtitle_style, (v) => { spec.subtitle_style = v; changed(); })),
-      field('Pozycja', select([['upper', 'Wyżej'], ['center', 'Środek'], ['lower', 'Niżej']], spec.subtitle_position, (v) => { spec.subtitle_position = v; changed(); }))));
-    const btn = h('button', { class: 'btn primary', style: 'width:100%', disabled: !boot.features.speech }, '✨ Automatyczne napisy z mowy');
+    box.append(field('Styl', picker('Styl napisów', 'subtitles', O.subStyles, spec.subtitle_style, (v) => set('subtitle_style', v, true, true), { wide: true })));
+    box.append(h('details', { class: 'ed-more', open: renderSubs.more, ontoggle: (e) => { renderSubs.more = e.target.open; } }, h('summary', {}, 'Czcionka, kolory, wielkość i położenie'),
+      field('Czcionka', fontPicker(spec.subtitle_font, (v) => set('subtitle_font', v, true, true), 'Wg stylu napisów')),
+      field('Wielkość', slider(0.4, 2.5, 0.05, spec.subtitle_size || 1, (v, fin) => set('subtitle_size', v, fin), '×')),
+      h('div', { class: 'ed-colors' },
+        color('Tekst', spec.subtitle_color, '#ffffff', (v, fin) => set('subtitle_color', v, fin, fin)),
+        color('Aktywne słowo', spec.subtitle_accent, boot.brand.accent, (v, fin) => set('subtitle_accent', v, fin, fin))),
+      field('Wielkie litery', select([['', 'Wg stylu'], ['1', 'Tak'], ['0', 'Nie']], spec.subtitle_uppercase == null ? '' : spec.subtitle_uppercase ? '1' : '0', (v) => set('subtitle_uppercase', v === '' ? null : v === '1'))),
+      field('Wysokość na ekranie', slider(0.05, 0.95, 0.01, spec.subtitle_y != null ? spec.subtitle_y : { upper: 0.28, center: 0.47, lower: 0.7 }[spec.subtitle_position], (v, fin) => set('subtitle_y', v, fin)))));
+    const btn = h('button', { class: 'btn primary', style: 'width:100%;margin-top:8px', disabled: !boot.features.speech }, '✨ Automatyczne napisy z mowy');
     btn.onclick = async () => {
       btn.disabled = true;
       try {
@@ -581,7 +833,7 @@
   }
 
   function renderInspector() { renderScene(); renderTexts(); renderProject(); renderSubs(); }
-  function renderAll() { renderBin(); renderTimeline(); renderInspector(); frameSoon(); }
+  function renderAll() { fitStage(); renderBin(); renderTimeline(); renderInspector(); frameSoon(); }
 
   // ------------------------------------------------------------------ lektor AI
   const voiceSel = $('edTtsVoice');
@@ -620,7 +872,7 @@
     let overlap = 0; for (let i = 1; i < spec.scenes.length; i++) overlap += cutDur(i);
     const sum = spec.scenes.reduce((a, s) => a + s.duration, 0);
     const k = (target + overlap) / sum;
-    spec.scenes.forEach((s) => { s.duration = clamp(Math.round(s.duration * k * 10) / 10, minDur(), 30); fixTexts(s); });
+    spec.scenes.forEach((s, i) => { s.duration = clamp(Math.round(s.duration * k * 10) / 10, minDur(i), 30); fixTexts(s); });
   }
 
   // ------------------------------------------------------------------ zapis i render
@@ -632,6 +884,7 @@
       if (renderToo) { toast('Renderuję film…'); pollRender(); } else toast('Zapisano', 'ok');
     } catch (e) { toast(e.message, 'error'); }
   }
+  if ((boot.healed || []).length) setTimeout(() => { setDirty(true); toast(boot.healed.join('. '), 'error'); }, 0);
   $('edSave').onclick = () => save(false);
   $('edRender').onclick = () => save(true);
   $('edTitle').addEventListener('change', () => setDirty(true));
@@ -663,6 +916,7 @@
   document.addEventListener('keydown', (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     const mod = e.ctrlKey || e.metaKey;
+    if (document.querySelector('dialog[open]')) return;
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(false); return; }
     if (typing) return;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('edRedo') : $('edUndo')).click(); }
@@ -672,7 +926,8 @@
     else if (e.key === ' ') { e.preventDefault(); play(); }
     else if (e.key.toLowerCase() === 's') { $('edSplitScene').click(); }
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault(); head = clamp(head + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1), 0, total()); drawHead(); frameSoon();
+      e.preventDefault(); if (playing) stop();
+      head = clamp(head + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1), 0, total()); drawHead(); frameSoon();
     }
   });
   window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });

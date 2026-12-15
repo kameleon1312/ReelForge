@@ -50,7 +50,11 @@
       <button data-tab="final">Wyrenderowany film</button>
     </div>
     <div class="ed-phone" data-pane="live">
-      <img id="edFrame" alt="Podgląd klatki">
+      <img id="edFrame" alt="Podgląd klatki" draggable="false">
+      <div class="drag" id="edDrag"></div>
+      <div class="guide v" id="edGuideV"></div><div class="guide h" id="edGuideH"></div>
+      <video id="edDraft" class="draft" playsinline preload="auto" hidden></video>
+      <div class="ed-prev" id="edPrev" hidden><span id="edPrevMsg"></span><i id="edPrevBar"></i></div>
       <div class="ed-frame-busy" id="edBusy"><span class="spin"></span></div>
     </div>
     <div class="ed-phone" data-pane="final" hidden>
@@ -58,7 +62,7 @@
       <div class="ed-final-empty" id="edFinalEmpty">Film jeszcze nie jest wyrenderowany</div>
     </div>
     <div class="ed-transport">
-      <button class="btn sm ghost" id="edPlay" title="Odtwórz podgląd (spacja)">▶</button>
+      <button class="btn sm ghost" id="edPlay" title="Odtwórz z dźwiękiem (spacja)">▶</button>
       <span class="ed-time" id="edTime">0,0 / 0,0 s</span>
     </div>
   </section>
@@ -101,4 +105,4 @@
 <div class="ed-toast" id="edToast" hidden></div>
 <script type="application/json" id="edBoot">{{ boot|safe }}</script>
 {% endblock %}
-{% block scripts %}<script src="/static/editor.js?v={{ version }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/gallery.js?v={{ version }}"></script><script src="/static/editor.js?v={{ version }}"></script>{% endblock %}

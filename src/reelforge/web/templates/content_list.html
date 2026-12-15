@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, pf, status, content_media %}
+{% from "_macros.html" import icon, bulk_bar, pf, status, content_media %}
 {% block title %}Treści{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -14,7 +14,9 @@
   <a class="chip {{ 'active' if not kind }}" href="/content">Wszystkie</a>
   {% for k in ['reel','sales_video','post','carousel','story'] %}<a class="chip {{ 'active' if kind == k }}" href="/content?kind={{ k }}">{{ KIND[k] }}</a>{% endfor %}
   <a class="chip {{ 'active' if kind == 'idea' }}" href="/content?kind=idea">Pomysły{% if ideas %} ({{ ideas }}){% endif %}</a>
+  {% if items and kind != 'idea' %}<button type="button" class="btn sm" id="lib-select" style="margin-left:auto">{{ icon('check') }} Zaznacz kilka</button>{% endif %}
 </div>
+{{ bulk_bar() }}
 
 {% if kind == 'idea' %}
 <div class="card">
@@ -36,6 +38,9 @@
   {% if items %}
   <div class="tiles">
     {% for c in items %}
+    <div class="tile-wrap" data-id="{{ c.id }}" data-name="{{ c.title }}">
+    <button type="button" class="mark-it" aria-label="Zaznacz {{ c.title }}"></button>
+    <button type="button" class="del" data-del title="Usuń treść" aria-label="Usuń {{ c.title }}">{{ icon('trash') }}</button>
     <a class="tile" href="/content/{{ c.id }}">
       {{ content_media(c, c.kind in ['reel','sales_video','story']) }}
       <div class="body">
@@ -47,6 +52,7 @@
         <small class="muted">{{ c.updated_at|local('%d.%m %H:%M') }}{% if c.created_by == 'agent' %} · AI{% endif %}</small>
       </div>
     </a>
+    </div>
     {% endfor %}
   </div>
   {% else %}
@@ -54,4 +60,4 @@
   {% endif %}
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if items|selectattr('status', 'equalto', 'rendering')|list %}<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}{% endblock %}
+{% block scripts %}<script src="/static/bulk.js?v={{ version }}"></script><script>RFBulk('content');</script>{% if items|selectattr('status', 'equalto', 'rendering')|list %}<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}{% endblock %}

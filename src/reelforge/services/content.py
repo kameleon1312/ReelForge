@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import copy
 import shutil
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..brand import load_brand
 from ..config import get_settings
-from ..db import ContentItem, ContentKind, ContentStatus, session_scope, utcnow
+from ..db import Asset, ContentItem, ContentKind, ContentStatus, session_scope, utcnow
 from ..render.graphics import GraphicSpec, contact_sheet_images, render_graphics
 from ..render.storyboard import Storyboard
 from ..render.video import contact_sheet, render_storyboard
@@ -54,8 +57,8 @@ def validate_spec(kind: str, spec: dict[str, Any]) -> dict[str, Any]:
     try:
         if st == "video":
             sb = Storyboard.model_validate(spec)
-            if kind in ("reel", "sales_video", "story") and sb.format != "9:16":
-                raise ContentError("Rolki, filmy sprzedażowe i relacje muszą mieć format 9:16")
+            if kind == "story" and sb.format != "9:16":
+                raise ContentError("Relacje muszą mieć format 9:16")
             if sb.total_duration < 3:
                 raise ContentError("Wideo musi trwać co najmniej 3 sekundy")
             return sb.model_dump(mode="json")
@@ -86,6 +89,31 @@ def check_assets(s: Session, kind: str, spec: dict[str, Any]) -> None:
         ids = {sl.image_asset_id for sl in GraphicSpec.model_validate(spec).slides if sl.image_asset_id}
     for aid in ids:
         r(aid)
+
+
+def heal_spec(s: Session, spec: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Projekt wideo po usunięciu plików z biblioteki: brakujące tło -> gradient, brakująca ścieżka -> cisza.
+
+    Zwraca (scenariusz, lista zmian po polsku). Oryginał nie jest modyfikowany."""
+    spec = copy.deepcopy(spec)
+    notes: list[str] = []
+
+    def missing(aid: Any) -> bool:
+        return bool(aid) and s.get(Asset, aid) is None
+
+    gone = []
+    for i, sc in enumerate(spec.get("scenes") or []):
+        bg = sc.get("background") or {}
+        if missing(bg.get("asset_id")):
+            sc["background"] = {"type": "gradient"}
+            gone.append(str(i + 1))
+    if gone:
+        notes.append(f"Usunięto z biblioteki ujęcie ze sceny {', '.join(gone)} - wstaw tam inne")
+    for key, label in (("music", "muzykę"), ("voiceover", "lektora")):
+        if missing((spec.get(key) or {}).get("asset_id")):
+            spec[key] = None
+            notes.append(f"Usunięto z biblioteki {label} - wybierz w zakładce Audio")
+    return spec, notes
 
 
 def create(
@@ -239,6 +267,26 @@ def duplicate(s: Session, item: ContentItem) -> ContentItem:
     s.add(copy)
     s.flush()
     return copy
+
+
+def recover_stuck(minutes: int = 30) -> int:
+    """Render przerwany zamknięciem programu: treść wraca do stanu, z którego można ją wyrenderować lub usunąć."""
+    limit = utcnow() - timedelta(minutes=minutes)
+    with session_scope() as s:
+        stuck = s.scalars(select(ContentItem).where(ContentItem.status == ContentStatus.rendering.value, ContentItem.updated_at < limit)).all()
+        for c in stuck:
+            c.status = ContentStatus.failed.value
+            c.error = "Render został przerwany (np. zamknięciem programu) - kliknij „Renderuj” ponownie"
+        return len(stuck)
+
+
+def blocked_delete(item: ContentItem) -> str:
+    """Powód, dla którego treści nie można teraz usunąć (pusty = można)."""
+    if any(p.status in ("publishing", "processing") for p in item.publications):
+        return f"„{item.title}” jest właśnie publikowana"
+    if item.status == ContentStatus.rendering.value:
+        return f"„{item.title}” jest właśnie renderowana"
+    return ""
 
 
 def delete(s: Session, item: ContentItem) -> None:

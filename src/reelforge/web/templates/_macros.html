@@ -50,3 +50,12 @@
   {% if c.duration %}<span class="dur">{{ '%.0f'|format(c.duration) }} s</span>{% elif c.outputs|length > 1 %}<span class="dur">{{ c.outputs|length }} slajdów</span>{% endif %}
 </div>
 {%- endmacro %}
+
+{% macro bulk_bar() %}
+<div class="bulk" id="bulk" hidden role="toolbar" aria-label="Zaznaczone pozycje">
+  <b id="bulk-n">0 zaznaczonych</b>
+  <button type="button" class="btn sm ghost" id="bulk-all">Zaznacz wszystkie</button>
+  <button type="button" class="btn sm ghost" id="bulk-none">Anuluj</button>
+  <button type="button" class="btn sm danger" id="bulk-del">{{ icon('trash') }} Usuń zaznaczone</button>
+</div>
+{% endmacro %}

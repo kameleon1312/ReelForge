@@ -22,11 +22,12 @@ import json
 import logging
 import math
 import random
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from ..brand import BrandKit, load_brand
@@ -39,6 +40,7 @@ from ..render.storyboard import Storyboard
 from ..storage import abs_media
 from . import footage
 from . import music as music_svc
+from .editstyles import EDIT_STYLES, EditStyle, pick
 
 log = logging.getLogger("reelforge.director")
 
@@ -90,9 +92,10 @@ class Brief(BaseModel):
     goal: Goal = "zasieg"
     story: Story = "auto"
     feeling: Feeling = "energia"
+    edit_style: str = Field(default="auto", description="Styl montażu: auto albo " + ", ".join(EDIT_STYLES))
     pace: Pace = "rytmiczne"
     length: float = Field(default=15, ge=5, le=90)
-    format: Literal["9:16", "4:5", "1:1"] = "9:16"
+    format: Literal["9:16", "4:5", "1:1", "16:9"] = "9:16"
     hook: str = Field(default="", max_length=120)
     message: str = Field(default="", max_length=200)
     cta: str = Field(default="", max_length=60)
@@ -112,34 +115,17 @@ class Brief(BaseModel):
     use_ai: bool = True
     title: str = Field(default="", max_length=120)
 
+    @field_validator("edit_style")
+    @classmethod
+    def _edit_style(cls, v: str) -> str:
+        v = v or "auto"
+        if v != "auto" and v not in EDIT_STYLES:
+            raise ValueError(f"Nieznany styl montażu '{v}'. Dostępne: auto, {', '.join(EDIT_STYLES)}")
+        return v
+
 
 # --------------------------------------------------------------------------- styl reżyserski
 
-
-@dataclass(frozen=True)
-class Direction:
-    music_styles: tuple[str, ...]
-    look: str
-    impact: tuple[str, ...]  # przejścia na drop
-    section: tuple[str, ...]  # przejścia na granicach sekcji
-    accent: tuple[str, ...]  # okazjonalne przejścia w środku sekcji
-    accent_rate: float
-    calm_dissolve: bool
-    grain: float
-    drop_fx: tuple[str, ...]
-    ramp: bool
-
-
-DIRECTIONS: dict[str, Direction] = {
-    "energia": Direction(("energy", "trap", "retro"), "vivid", ("flash", "punch"), ("whip", "punch"), ("whip", "punch"), 0.22, False, 0.0, ("shake",), True),
-    "luksus": Direction(("luxury", "cinematic", "chill"), "cinematic", ("leak", "flash"), ("leak", "dip", "dissolve"), ("dissolve",), 0.1, True, 0.15, (), True),
-    "cieplo": Direction(("chill", "upbeat", "emotional"), "warm", ("leak", "flash"), ("leak", "smoothleft", "dissolve"), ("whip",), 0.1, True, 0.12, ("zoom_drift",), False),
-    "humor": Direction(("upbeat", "energy", "chill"), "bright", ("punch", "whip"), ("whip", "punch", "zoomin"), ("punch", "whip"), 0.25, False, 0.0, ("punch_in",), False),
-    "napiecie": Direction(("cinematic", "trap", "retro"), "moody", ("flash", "glitch"), ("glitch", "dip", "whip"), ("glitch", "whip"), 0.15, False, 0.25, ("shake",), True),
-    "spokoj": Direction(("chill", "emotional", "luxury"), "matte", ("dissolve", "leak"), ("dissolve", "fade"), (), 0.0, True, 0.08, ("zoom_drift",), False),
-    "inspiracja": Direction(("emotional", "cinematic", "upbeat"), "cinematic", ("flash", "leak"), ("leak", "dissolve", "whip"), ("whip",), 0.08, True, 0.1, ("zoom_drift",), True),
-    "nostalgia": Direction(("retro", "chill", "emotional"), "vintage", ("leak", "flash"), ("leak", "dissolve", "dip"), ("leak",), 0.08, True, 0.5, (), False),
-}
 
 # długości ujęć w beatach dla tempa (losowane z wagami)
 SHOT_BEATS: dict[str, tuple[tuple[float, ...], tuple[float, ...]]] = {
@@ -169,6 +155,7 @@ class Slot:
     end: float
     energy: float
     transition: str = "cut"
+    fit: str = ""  # puste = wg orientacji ujęcia i briefu
     asset_id: str | None = None
     clip_start: float = 0.0
     motion: str = "none"
@@ -188,6 +175,7 @@ class Slot:
 class EditPlan:
     variant: str
     variant_label: str
+    style: EditStyle
     bpm: float
     beat: float
     duration: float
@@ -207,6 +195,7 @@ class EditPlan:
         trans = [s.transition for s in self.slots[1:]]
         return {
             "wariant": f"{self.variant} · {self.variant_label}",
+            "styl": self.style.label,
             "dlugosc_s": round(self.duration, 1),
             "tempo_bpm": round(self.bpm),
             "ujecia": len(self.slots),
@@ -231,6 +220,8 @@ def _shot_lengths(r: random.Random, pace: str, beat: float, total_beats: int, ac
     out, acc = [], 0
     while acc < total_beats:
         v = int(r.choices(vals, weights=w)[0])
+        if beat > 0.58:  # wolny utwór: ujęcie dłuższe niż ~3 s usypia niezależnie od tempa muzyki
+            v = min(v, 4) if v != 6 else 3
         v = max(v, min_beats)
         if accelerate and out:  # przyspieszanie: każde kolejne nie dłuższe od poprzedniego
             v = min(v, out[-1])
@@ -255,7 +246,7 @@ def plan_timeline(brief: Brief, variant: int, seed: int, bpm: float, grid_offset
     if brief.story in ("zapowiedz", "przed_po"):
         drop_bar = max(1, int(round(body_bars * 0.5)))
     # bohater trzymany ~2 s lub dłużej - kontrast z szybkim budowaniem
-    hero_beats = 8 if (pace == "spokojne" or 4 * beat < 1.8) else 4
+    hero_beats = 8 if 4 * beat < 1.8 or (pace == "spokojne" and 8 * beat <= 4.4) else 4
     hero_beats = min(hero_beats, (body_bars - drop_bar) * 4)
     slots: list[Slot] = []
     t_beat = 0
@@ -312,10 +303,10 @@ class Footage:
         return self.an.kind == "video"
 
 
-def _assign(slots: list[Slot], pool: list[Footage], brief: Brief, r: random.Random) -> None:
+def _assign(slots: list[Slot], pool: list[Footage], brief: Brief, r: random.Random, d: EditStyle) -> None:
     by_id = {f.asset.id: f for f in pool}
     prev: Footage | None = None
-    motions_img = ["zoom_in", "pan_right", "zoom_out", "pan_left", "pan_up", "zoom_in", "pan_down"]
+    motions_img = list(d.motions)
     mi = r.randrange(len(motions_img))
     for i, sl in enumerate(slots):
         forced = None
@@ -390,57 +381,102 @@ def _assign(slots: list[Slot], pool: list[Footage], brief: Brief, r: random.Rand
 # --------------------------------------------------------------------------- przejścia, efekty, teksty
 
 
-WHIPS = ("whip_left", "whip_right", "whip_up", "whip_down")
+DIRECTED = {  # rodzina przejść kierunkowych -> wariant zgodny z ruchem w kadrze (ciągłość ruchu)
+    "whip": {"left": "whip_left", "right": "whip_right", "up": "whip_up", "down": "whip_down"},
+    "parallax_left": {"left": "parallax_left", "right": "parallax_right"},
+    "parallax_right": {"left": "parallax_left", "right": "parallax_right"},
+    "elastic_left": {"left": "elastic_left", "up": "elastic_up"},
+    "cube_left": {"left": "cube_left", "right": "cube_right", "up": "cube_up"},
+    "smoothleft": {"left": "smoothleft", "right": "smoothright", "up": "smoothup", "down": "smoothdown"},
+}
+QUICK = ("cut", "whip", "glitch", "flash", "shake_cut", "zoom_in_blur", "diagonal", "rgb_slices", "strobe")
 
 
-def _whip_for(direction: str, r: random.Random) -> str:
-    return {"left": "whip_left", "right": "whip_right", "up": "whip_up", "down": "whip_down"}.get(direction) or r.choice(["whip_left", "whip_right"])
+def _oriented(tr: str, direction: str, r: random.Random) -> str:
+    table = DIRECTED.get(tr)
+    if not table:
+        return tr
+    return table.get(direction) or r.choice(list(table.values())[:2])
 
 
-def _decorate(slots: list[Slot], d: Direction, brief: Brief, variant: int, r: random.Random, bar: float) -> list[str]:
+def _fresh(r: random.Random, opts: tuple[str, ...], used: list[str]) -> str:
+    """Losuje z puli, omijając przejścia użyte przed chwilą - film nie powtarza w kółko jednej sztuczki."""
+    recent = used[-2:]
+    return _choice(r, [x for x in opts if x not in recent] or list(opts))
+
+
+def _decorate(slots: list[Slot], d: EditStyle, brief: Brief, variant: int, r: random.Random, bar: float) -> list[str]:
     notes: list[str] = []
     mods = VARIANTS[variant][2]
-    accent_rate = d.accent_rate + mods.get("accent_boost", 0.0)
-    if mods.get("cinematic"):
-        accent_rate *= 0.4
+    accent_rate = d.accent_rate + (mods.get("accent_boost", 0.0) if not d.calm else 0.0)
+    if mods.get("cinematic") or brief.pace == "spokojne":
+        accent_rate *= 0.5
+    used: list[str] = []
     for i in range(1, len(slots)):
         sl, prev = slots[i], slots[i - 1]
         on_bar = abs(sl.start / bar - round(sl.start / bar)) < 1e-3
         tr = "cut"
         if sl.role == "hero":
-            tr = _choice(r, d.impact)
+            tr = _fresh(r, d.impact, used)
         elif sl.role == "cta":
-            tr = "dip" if d.calm_dissolve or mods.get("cinematic") else _choice(r, ("punch", "whip"))
+            tr = _fresh(r, d.final, used)
         elif sl.role == "break" or prev.role == "break":
-            tr = "dissolve" if d.calm_dissolve else _choice(r, d.section)
-        elif on_bar and r.random() < (0.45 if d.calm_dissolve else 0.3):
-            tr = _choice(r, d.section)
+            tr = _fresh(r, d.section, used)
+        elif on_bar and r.random() < d.section_rate:
+            tr = _fresh(r, d.section, used)
         elif r.random() < accent_rate:
-            tr = _choice(r, d.accent)
-        if tr == "whip":
-            tr = _whip_for(prev.direction, r)
-        if tr == "dissolve" and not d.calm_dissolve and prev.length < 1.2:
-            tr = "cut"
-        # efekt powtarzany cięcie po cięciu tanieje - dwa efektowne przejścia z rzędu tylko na dropie i CTA
-        if tr != "cut" and sl.role not in ("hero", "cta") and prev.transition != "cut" and i > 1:
-            tr = "cut"
-        sl.transition = tr
+            tr = _fresh(r, d.accent, used)
+        if sl.role not in ("hero", "cta"):
+            # efekt powtarzany cięcie po cięciu tanieje - dwa efektowne przejścia z rzędu tylko na dropie i CTA
+            if prev.transition != "cut" and i > 1:
+                tr = "cut"
+            # długie, płynne przejście nie zmieści się w krótkim ujęciu
+            if min(sl.length, prev.length) < 0.75 and tr not in QUICK:
+                tr = "cut"
+        if tr != "cut":
+            used.append(tr)
+        sl.transition = _oriented(tr, prev.direction, r)
     # tuż przed dropem cięcie twarde: po takcie ciszy uderzenie ma należeć wyłącznie do bohatera
     for i in range(1, len(slots) - 1):
-        if slots[i + 1].role == "hero" and slots[i].role != "hook":
-            slots[i].transition = "cut" if slots[i].transition not in WHIPS else slots[i].transition
+        if slots[i + 1].role == "hero" and slots[i].role != "hook" and not slots[i].transition.startswith("whip"):
+            slots[i].transition = "cut"
+
+    slots[0].effects = list(d.hook_fx)
+    slots[-1].effects = list(d.cta_fx)
     hero = next((s for s in slots if s.role == "hero"), None)
     if hero:
-        hero.effects = list(d.drop_fx)
-        if d.ramp and brief.pace != "szalone":
-            hero.ramp = "fast_slow"
-        notes.append(f"Kulminacja w {hero.start:.1f} s: wejście bitu, przejście „{hero.transition}”, długie ujęcie-bohater")
-    hook = slots[0]
-    if brief.pace in ("dynamiczne", "szalone") and "punch_in" not in hook.effects:
-        hook.effects.append("punch_in")
+        hero.effects = [*d.drop_fx, *d.hero_fx]
+        if d.ramp != "none" and brief.pace != "szalone":
+            hero.ramp = d.ramp
+        notes.append(f"Kulminacja w {hero.start:.1f} s: wejście bitu, przejście „{_tr_label(hero.transition)}”, długie ujęcie-bohater")
+    # środek filmu: wejścia po cięciu, puls w rytm, urozmaicone kadry - rzadko i nigdy dwa razy z rzędu
+    last_fit = last_beat = -9
+    ramps = 0
+    for i, sl in enumerate(slots):
+        if sl.role not in ("build", "flow", "break"):
+            continue
+        if d.in_fx and sl.transition == "cut" and sl.length >= 0.5 and r.random() < d.in_rate:
+            sl.effects.append(_choice(r, d.in_fx))
+        if d.beat_fx and sl.role == "flow" and sl.length >= 0.9 and i - last_beat > 2 and r.random() < d.beat_rate:
+            sl.effects.append(_choice(r, d.beat_fx))
+            last_beat = i
+        if d.fits and sl.length >= 0.7 and i - last_fit > 3 and r.random() < d.fit_rate * 1.6:
+            sl.fit = _choice(r, d.fits)
+            last_fit = i
+        if d.flow_ramp != "none" and sl.role == "flow" and sl.length >= 1.2 and ramps < 2 and r.random() < 0.4:
+            sl.ramp = d.flow_ramp
+            ramps += 1
     cuts = sum(1 for s in slots[1:] if s.transition == "cut")
     notes.append(f"{cuts} z {len(slots) - 1} cięć to cięcia twarde na beat - efekty tylko tam, gdzie coś znaczą")
+    notes.append(f"Styl montażu „{d.label}”: {d.hint[0].lower() + d.hint[1:]}")
     return notes
+
+
+def _tr_label(key: str) -> str:
+    from ..render import transitions
+
+    t = transitions.REGISTRY.get(key)
+    return t.label if t else {"cut": "cięcie", "punch": "uderzenie"}.get(key, key)
 
 
 def _text_position(focus: tuple[float, float] | None, prefer: str = "center") -> str:
@@ -453,7 +489,38 @@ def _text_position(focus: tuple[float, float] | None, prefer: str = "center") ->
     return prefer
 
 
-def _place_texts(slots: list[Slot], brief: Brief, copy: dict[str, Any]) -> None:
+_SMALL_WORDS = {"jest", "przez", "przy", "twój", "twoja", "twoje", "nasz", "nasza", "nasze", "który", "która", "które", "kiedy", "tylko", "jeszcze", "żeby"}
+
+
+def emphasize(text: str) -> str:
+    """Wyróżnia *jedno* najważniejsze słowo (liczbę albo najmocniejsze znaczące). Tekst z własnymi gwiazdkami zostaje bez zmian."""
+    if "*" in text or "|" in text:
+        return text
+    words = text.split(" ")
+    if len(words) < 2:
+        return text
+
+    def core(w: str) -> str:
+        return re.sub(r"\W", "", w)
+
+    best = next((i for i, w in enumerate(words) if re.search(r"\d", w)), None)
+    if best is None:
+        real = [i for i, w in enumerate(words) if len(core(w)) >= 4 and core(w).lower() not in _SMALL_WORDS]
+        if not real:
+            return text
+        best = max(real, key=lambda i: len(core(words[i])) + i * 2.2)
+    m = re.match(r"^(\W*)(.*?)([^\w%]*)$", words[best], re.S)
+    if not m or not m.group(2):
+        return text
+    words[best] = f"{m.group(1)}*{m.group(2)}*{m.group(3)}"
+    return " ".join(words)
+
+
+def _place_texts(slots: list[Slot], brief: Brief, copy: dict[str, Any], d: EditStyle | None = None,
+                 brand: BrandKit | None = None) -> None:
+    d = d or pick(brief.edit_style, brief.feeling)
+    font = brand.font if brand else ""
+    own_font = {"font": font} if font else {}
     hook_text = (copy.get("hook") or brief.hook).strip()
     message = (copy.get("message") or brief.message).strip()
     cta = (copy.get("cta") or brief.cta).strip()
@@ -461,21 +528,28 @@ def _place_texts(slots: list[Slot], brief: Brief, copy: dict[str, Any]) -> None:
     if brief.text_amount == "brak":
         hook_text, message, lines = "", "", []
     if hook_text:
-        slots[0].texts.append({"text": hook_text, "style": "hook", "animation": "pop", "start": 0.0,
-                               "position": _text_position(slots[0].focus)})
+        slots[0].texts.append({"text": emphasize(hook_text), "style": "hook", "preset": d.hook_text, "start": 0.0,
+                               "position": _text_position(slots[0].focus), **own_font})
     hero = next((s for s in slots if s.role == "hero"), None)
     if message and hero and hero.length >= 1.0:
-        hero.texts.append({"text": message, "style": "title", "animation": "slide_up", "start": round(min(0.35, hero.length / 3), 2),
-                           "position": _text_position(hero.focus, "lower")})
+        hero.texts.append({"text": emphasize(message), "style": "title", "preset": d.title_text, "start": round(min(0.35, hero.length / 3), 2),
+                           "position": _text_position(hero.focus, "lower"), **own_font})
     if brief.text_amount == "narracja" and lines:
         flow = [s for s in slots if s.role in ("flow", "build") and s.length >= 1.1]
         step = max(1, len(flow) // max(1, len(lines)))
         for line, sl in zip(lines, flow[::step]):
-            sl.texts.append({"text": line, "style": "caption", "animation": "fade", "start": 0.1,
-                             "position": _text_position(sl.focus, "lower")})
-    cta_slot = slots[-1]
+            sl.texts.append({"text": emphasize(line), "style": "caption", "preset": d.line_text, "start": 0.1,
+                             "position": _text_position(sl.focus, "lower"), **own_font})
+    # plansza końcowa: nazwa marki, wezwanie do działania, adres profilu
+    named = brand is not None and brand.name.strip() not in ("", BrandKit().name) and brief.text_amount != "brak"
     if cta:
-        cta_slot.texts.append({"text": cta, "style": "cta", "animation": "pop", "start": 0.25, "position": "center"})
+        slots[-1].texts.append({"text": cta, "style": "cta", "animation": "blur_in" if d.calm else "elastic", "start": 0.3 if named else 0.2,
+                                "size": 1.3, "x": 0.5, "y": 0.57 if named else 0.5, "font": font or d.cta_font, "loop": d.cta_loop})
+    if named and brand is not None:
+        slots[-1].texts.append({"text": brand.name.strip(), "style": "title", "preset": d.title_text, "start": 0.1, "x": 0.5, "y": 0.42, **own_font})
+        if cta and brand.handle.strip():
+            slots[-1].texts.append({"text": brand.handle.strip(), "style": "caption", "font": font or d.cta_font, "animation": "fade", "start": 0.6,
+                                    "x": 0.5, "y": 0.66})
 
 
 # --------------------------------------------------------------------------- teksty od AI
@@ -670,7 +744,7 @@ def _music_for_library(s: Session, asset_id: str, length: float) -> tuple[float,
 def build_plan(s: Session, brief: Brief, variant: int = 0, seed: int = 1,
                analyses: dict[str, ClipAnalysis] | None = None) -> EditPlan:
     r = random.Random(seed * 7919 + variant)
-    d = DIRECTIONS[brief.feeling]
+    d = pick(brief.edit_style, brief.feeling, variant)
     mods = VARIANTS[variant][2]
     an = analyses or footage.analyze_many(s, brief.asset_ids)
     assets = {a.id: a for a in s.query(Asset).filter(Asset.id.in_(list(an))).all()}
@@ -683,10 +757,12 @@ def build_plan(s: Session, brief: Brief, variant: int = 0, seed: int = 1,
     music_start = 0.0
     lib_drop = None
     if brief.music == "generate":
-        styles = list(d.music_styles)
+        styles = list(d.music)
         if brief.music_style in composer.STYLES:
             styles = [brief.music_style] + [x for x in styles if x != brief.music_style]
-        music_style = styles[min(len(styles) - 1, mods.get("style_index", 0))] if variant else styles[0]
+        # przy jednym stylu montażu warianty różnią się muzyką; w trybie auto każdy wariant ma już inny styl i jego muzykę
+        own = brief.edit_style in EDIT_STYLES or bool(brief.music_style)
+        music_style = styles[min(len(styles) - 1, mods.get("style_index", 0))] if own else styles[0]
         if variant and brief.music_style in composer.STYLES and variant == 1:
             music_style = brief.music_style  # wariant B zachowuje wybrany styl, zmienia montaż
         lo, hi = composer.STYLES[music_style].bpm
@@ -708,11 +784,11 @@ def build_plan(s: Session, brief: Brief, variant: int = 0, seed: int = 1,
         shifted = music_start + lib_drop - drop_time
         if shifted >= 0:
             music_start = shifted
-    _assign(slots, pool, brief, r)
+    _assign(slots, pool, brief, r, d)
     notes = _decorate(slots, d, brief, variant, r, 240 / bpm)
     look = brief.look if brief.look and brief.look != "auto" else d.look
     grain = d.grain + (0.15 if mods.get("cinematic") else 0)
-    letterbox = brief.cinematic_bars or bool(mods.get("cinematic") and brief.format == "9:16" and brief.feeling in ("luksus", "napiecie", "inspiracja"))
+    letterbox = brief.cinematic_bars or (d.letterbox and brief.format in ("9:16", "16:9"))
 
     music_plan = None
     if music_style:
@@ -722,7 +798,7 @@ def build_plan(s: Session, brief: Brief, variant: int = 0, seed: int = 1,
     if music_style:
         notes.append(f"Muzyka skomponowana pod ten montaż: {composer.STYLES[music_style].label}, {bpm:.0f} BPM, drop w {drop_time:.1f} s, akord końcowy na CTA")
     return EditPlan(
-        variant=VARIANTS[variant][0], variant_label=VARIANTS[variant][1], bpm=bpm, beat=60 / bpm, duration=total,
+        variant=VARIANTS[variant][0], variant_label=VARIANTS[variant][1], style=d, bpm=bpm, beat=60 / bpm, duration=total,
         slots=slots, music_plan=music_plan, music_style=music_style, look=look, grain=round(min(1.0, grain), 2),
         letterbox=letterbox, drop_time=drop_time, cta_time=cta_time, music_asset_id=music_asset,
         music_start=music_start, notes=notes,
@@ -760,19 +836,31 @@ def _music_plan(style: str, bpm: float, slots: list[Slot], drop_time: float, cta
                               sfx_drop=not calm, stop_before_drop=not calm)
 
 
+def _fit(sl: Slot, a: ClipAnalysis | None, brief: Brief) -> str:
+    if sl.fit:
+        return sl.fit
+    if a is None:
+        return "cover"
+    if brief.format == "16:9":  # kadr poziomy: pionowe ujęcia na rozmytym tle
+        return "contain_blur" if a.orientation == "pionowe" else "cover"
+    if a.orientation == "pionowe" or (a.kind == "image" and a.orientation != "poziome"):
+        return "cover"
+    return brief.vertical_fit
+
+
 def to_storyboard(plan: EditPlan, brief: Brief, analyses: dict[str, ClipAnalysis], music_asset_id: str | None) -> dict[str, Any]:
     """Plan montażu -> scenariusz renderu (z przejściami o długościach liczonych wokół beatów)."""
-    from ..render.storyboard import DESIGNER_DURATION
+    from ..render import transitions
 
     n = len(plan.slots)
     tds = [0.0] * (n + 1)
     for i in range(1, n):
         tr = plan.slots[i].transition
-        base = DESIGNER_DURATION.get(tr, 0.5 if tr in ("dissolve", "fade") else 0.35)
+        base = transitions.REGISTRY[tr].duration if tr in transitions.REGISTRY else 0.0
         # przejście nie dłuższe niż 40% krótszego z sąsiednich ujęć
         lim = 0.4 * min(plan.slots[i - 1].length, plan.slots[i].length)
         td = min(base, lim)
-        if tr not in ("cut", "punch") and td < 0.1:
+        if tr not in ("cut", "punch") and td < 0.12:
             plan.slots[i].transition, td = "cut", 0.0
         if tr in ("cut", "punch"):
             td = 0.0
@@ -787,14 +875,14 @@ def to_storyboard(plan: EditPlan, brief: Brief, analyses: dict[str, ClipAnalysis
         bg: dict[str, Any] = {"type": "asset", "asset_id": sl.asset_id}
         if a is not None and a.kind == "video":
             bg.update({"start": round(sl.clip_start, 2), "motion": "none", "ramp": sl.ramp,
-                       "fit": "cover" if a.orientation == "pionowe" else brief.vertical_fit,
+                       "fit": _fit(sl, a, brief),
                        "audio_volume": 0.45 if brief.keep_audio and a.speech > 0.2 else 0.0})
         else:
-            bg.update({"motion": sl.motion, "fit": "cover" if (a and a.orientation != "poziome") else brief.vertical_fit})
+            bg.update({"motion": sl.motion, "fit": _fit(sl, a, brief)})
             if sl.focus and bg["fit"] == "cover":
                 bg["focus"] = list(sl.focus)
         sc: dict[str, Any] = {"duration": dur, "background": bg, "texts": [], "effects": list(dict.fromkeys(sl.effects))[:4],
-                              "dim": 0.0, "note": f"{sl.role}"}
+                              "fx_strength": plan.style.fx_strength, "dim": 0.0, "note": f"{sl.role}"}
         if i > 0:
             sc["transition"] = sl.transition
             if tds[i] > 0:
@@ -804,13 +892,15 @@ def to_storyboard(plan: EditPlan, brief: Brief, analyses: dict[str, ClipAnalysis
             tt["start"] = round(min(tt.get("start", 0.0), max(0.0, dur - 0.6)), 2)
             sc["texts"].append(tt)
         if sc["texts"]:
-            sc["dim"] = 0.32 if sl.role in ("cta", "hook") else 0.22
+            sc["dim"] = 0.34 if sl.role == "cta" else 0.22 if sl.role == "hook" else 0.16
+            if plan.style.hook_text == "luxury" and sl.role != "cta":  # złoto świeci na ciemnym
+                sc["dim"] = 0.4
         if sl.role == "cta" and a is not None and a.kind == "image":
             bg["motion"] = "zoom_out"
         scenes.append(sc)
     sb: dict[str, Any] = {
         "format": brief.format, "fps": 30, "scenes": scenes, "transition": "cut", "transition_duration": 0.3,
-        "look": plan.look, "grain": plan.grain, "letterbox": plan.letterbox, "auto_sfx": True,
+        "look": plan.look, "auto_grade": 0.6, "subtitle_style": plan.style.subtitles, "grain": plan.grain, "letterbox": plan.letterbox, "auto_sfx": True,
         "progress_bar": brief.goal == "edukacja" and plan.duration > 20,
     }
     if music_asset_id:
@@ -848,7 +938,8 @@ def direct(s: Session, brief: Brief, progress: Callable[[str], None] | None = No
     for v in range(brief.variants):
         say(f"Reżyseruję wariant {VARIANTS[v][0]} · {VARIANTS[v][1]}")
         plan = build_plan(s, brief, v, seed, analyses)
-        _place_texts(plan.slots, brief, copy)
+        say(f"Styl wariantu {plan.variant}: {plan.style.label}")
+        _place_texts(plan.slots, brief, copy, plan.style, brand)
         music_asset_id = plan.music_asset_id
         if plan.music_plan is not None:
             say(f"Komponuję muzykę dla wariantu {plan.variant} ({composer.STYLES[plan.music_style or 'energy'].label}, {plan.bpm:.0f} BPM)")

@@ -46,7 +46,7 @@ from ..platforms import captions as cap
 from ..platforms import meta
 from ..platforms.base import PlatformError
 from ..platforms.tiktok import TikTokOAuth
-from ..render import ffmpeg
+from ..render import ffmpeg, fonts
 from ..services import accounts as accounts_svc
 from ..services import assets as assets_svc
 from ..services import content as content_svc
@@ -521,12 +521,28 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             c = s.get(ContentItem, cid)
             if c is None:
                 raise HTTPException(404)
-            if any(p.status in ("publishing", "processing") for p in c.publications):
-                flash(request, "Nie można usunąć treści w trakcie publikacji", "error")
+            if why := content_svc.blocked_delete(c):
+                flash(request, f"Nie można teraz usunąć: {why}", "error")
                 return RedirectResponse(f"/content/{cid}", status_code=303)
             content_svc.delete(s, c)
         flash(request, "Usunięto treść")
         return RedirectResponse("/content", status_code=303)
+
+    @app.post("/api/content/delete")
+    async def content_delete_many(request: Request) -> JSONResponse:
+        ids = [str(x) for x in (await request.json()).get("ids", [])][:500]
+        n, errors = 0, []
+        with session_scope() as s:
+            for cid in dict.fromkeys(ids):
+                c = s.get(ContentItem, cid)
+                if c is None:
+                    continue
+                if why := content_svc.blocked_delete(c):
+                    errors.append(why)
+                    continue
+                content_svc.delete(s, c)
+                n += 1
+        return JSONResponse({"deleted": n, "errors": errors})
 
     @app.post("/content/{cid}/schedule")
     async def content_schedule(request: Request, cid: str) -> Response:
@@ -596,8 +612,10 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             audio = s.scalars(select(Asset).where(Asset.kind == "audio").order_by(Asset.created_at.desc())).all()
             brand = load_brand(s)
             from ..render.looks import LOOK_LABELS
+            from ..render.typo import SUBTITLE_STYLES
 
-            return render(request, "create.html", images=images, audio=audio, brand=brand, looks=list(LOOK_LABELS.items()))
+            return render(request, "create.html", images=images, audio=audio, brand=brand, looks=list(LOOK_LABELS.items()),
+                          sub_styles=[(k, v["label"]) for k, v in SUBTITLE_STYLES.items()])
 
     def _quick(request: Request, kind: str, title: str, spec: dict[str, Any], captions: dict[str, str] | None = None) -> Response:
         with session_scope() as s:
@@ -674,12 +692,14 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             if kind:
                 stmt = stmt.where(Asset.kind == kind)
             items = s.scalars(stmt).all()
+            used = assets_svc.usage(s, {a.id for a in items})
+            total_mb = sum(a.size_bytes or 0 for a in items) / 1048576
             brand = load_brand(s)
             from ..services import voice
 
             from ..render.music import STYLES
 
-            return render(request, "library.html", items=items, kind=kind, brand=brand, voices=voice.voice_options(),
+            return render(request, "library.html", items=items, kind=kind, used=used, total_mb=total_mb, brand=brand, voices=voice.voice_options(),
                           default_voice=settings.tts_voice, music_styles=list(STYLES.items()))
 
     @app.post("/library/upload")
@@ -739,9 +759,26 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
             a = s.get(Asset, aid)
             if a is None:
                 raise HTTPException(404)
-            assets_svc.delete_asset(s, a)
+            try:
+                assets_svc.delete_asset(s, a)
+            except assets_svc.AssetError as exc:
+                flash(request, str(exc), "error")
+                return back(request, "/library")
         flash(request, "Usunięto plik")
         return back(request, "/library")
+
+    @app.post("/api/library/usage")
+    async def library_usage(request: Request) -> JSONResponse:
+        ids = [str(x) for x in (await request.json()).get("ids", [])][:1000]
+        with session_scope() as s:
+            return JSONResponse(assets_svc.usage(s, ids))
+
+    @app.post("/api/library/delete")
+    async def library_delete_many(request: Request) -> JSONResponse:
+        ids = [str(x) for x in (await request.json()).get("ids", [])][:1000]
+        with session_scope() as s:
+            n, freed, errors = assets_svc.delete_many(s, ids)
+        return JSONResponse({"deleted": n, "freed_mb": round(freed / 1048576, 1), "errors": errors})
 
     # ------------------------------------------------------------------ kalendarz i publikacje
 
@@ -1031,7 +1068,7 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
         with session_scope() as s:
             brand = load_brand(s)
             logos = s.scalars(select(Asset).where(Asset.kind == "image").order_by(Asset.is_logo.desc(), Asset.created_at.desc())).all()
-            return render(request, "brand.html", brand=brand, logos=logos)
+            return render(request, "brand.html", brand=brand, logos=logos, fonts=fonts.options(system=False))
 
     @app.post("/brand")
     async def brand_save(request: Request) -> Response:
@@ -1208,6 +1245,9 @@ def create_app(start_scheduler: bool = True) -> FastAPI:
     from .studio_routes import register as register_studio
 
     register_studio(app, render, flash)
+    from .fx_routes import register as register_fx
+
+    register_fx(app)
     from .director_routes import register as register_director
 
     register_director(app, render)

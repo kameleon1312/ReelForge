@@ -107,7 +107,7 @@
       </div>
       <div>
         <div class="grid g2">
-          <div class="field"><label>Napisy</label><select name="sub_style"><option value="karaoke">Karaoke</option><option value="bold">Bold - duże słowa</option><option value="classic">Klasyczne</option><option value="none">Bez napisów</option></select></div>
+          <div class="field"><label>Napisy</label><select name="sub_style">{% for k, l in sub_styles %}<option value="{{ k }}">{{ l }}</option>{% endfor %}<option value="none">Bez napisów</option></select></div>
           <div class="field"><label>Filtr</label><select name="look">{% for v, l in looks %}<option value="{{ v }}" {{ 'selected' if v == 'vivid' }}>{{ l }}</option>{% endfor %}</select></div>
         </div>
         <div class="field"><label>Muzyka w tle <span class="hint">- automatycznie ściszana pod mową</span></label>{{ music(audio) }}</div>

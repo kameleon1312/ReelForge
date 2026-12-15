@@ -132,7 +132,7 @@ def test_content_validation_messages(assets):
         with pytest.raises(content.ContentError, match="Nie znaleziono zasobu"):
             content.create(s, "reel", "R", {"scenes": [{"duration": 3, "background": {"type": "asset", "asset_id": "nope"}}]})
         with pytest.raises(content.ContentError, match="9:16"):
-            content.create(s, "reel", "R", {"format": "1:1", "scenes": [{"duration": 3}]})
+            content.create(s, "story", "R", {"format": "1:1", "scenes": [{"duration": 3}]})
 
 
 def test_graphic_spec_requires_image_for_offer():

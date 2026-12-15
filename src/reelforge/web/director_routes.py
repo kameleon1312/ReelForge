@@ -18,7 +18,7 @@ from ..db import Asset, ContentItem, session_scope
 from ..render import music as composer
 from ..render.looks import LOOK_LABELS
 from ..services import assets as assets_svc
-from ..services import director, jobs
+from ..services import director, editstyles, jobs
 from ..services import music as music_svc
 from .studio_routes import _asset_json
 
@@ -31,6 +31,8 @@ def _options() -> dict[str, Any]:
         "goals": [[k, *v] for k, v in director.GOALS.items()],
         "stories": [[k, *v] for k, v in director.STORIES.items()],
         "feelings": [[k, *v] for k, v in director.FEELINGS.items()],
+        "editStyles": [["auto", "Dobierz do emocji", "Każdy wariant dostanie inny styl pasujący do nastroju", "#8f8ea8"],
+                       *[[o["key"], o["label"], o["hint"], o["color"]] for o in editstyles.options()]],
         "paces": [[k, *v] for k, v in director.PACES.items()],
         "music": [[k, st.label, st.description] for k, st in composer.STYLES.items()],
         "looks": [["auto", "Dobierz do emocji"]] + [[k, v] for k, v in LOOK_LABELS.items()],
